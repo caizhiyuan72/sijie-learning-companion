@@ -12,3 +12,6 @@ evaluation/results/
 .wrangler/
 cloud/public/
 cloud/generated-api.mjs
+
+.repo-map.txt
+.recovery/

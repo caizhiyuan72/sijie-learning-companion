@@ -51,7 +51,7 @@ class FakeModel {
   evaluateAnswer() { return { decision: "pass", feedback: "已完成当前步骤。", matchedIdeas: ["关键关系"], coreIssue: "", nextPrompt: "", confidence: 0.95 }; }
   generateHint() { return { action: "hint", message: "请指出一条关键关系。", blocked: false, verified: true }; }
   generateJudgmentCard() { return { judgmentCard: structuredClone(sampleTask.judgmentCard), mode: "test", verified: true }; }
-  generateTransferTask() { return { transferTask: structuredClone(sampleTask.transferTask), mode: "test", verified: true }; }
+  generateTransferTask() { return { transferTask: { ...structuredClone(sampleTask.transferTask), focusPrompt: "应选哪组关系证明两个三角形全等？", stepChoice: { options: ["三组对应边相等", "只知道公共边", "只知道一组对应角相等"], correctIndex: 0 } }, mode: "test", verified: true }; }
   revalidateProblem({ analysis }) { return { ...analysis, analysis: { ...analysis, needsClarification: false, clarification: "" }, needsClarification: false, clarification: "", verified: true }; }
 }
 
@@ -134,12 +134,12 @@ test("Cloud Worker API covers recognition, session steps and teacher authenticat
   assert.equal(help.response.status, 200);
   const judgment = await call(worker, env, `/api/session/${sessionId}/judgment`, { method: "POST", body: JSON.stringify({ verdict: "合理", reason: "有依据" }) });
   assert.equal(judgment.response.status, 200);
-  const transfer = await call(worker, env, `/api/session/${sessionId}/transfer`, { method: "POST", body: JSON.stringify({ text: "按同样方法" }) });
+  const transfer = await call(worker, env, `/api/session/${sessionId}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
   assert.equal(transfer.response.status, 200);
   const reflection = await call(worker, env, `/api/session/${sessionId}/reflection`, { method: "POST", body: JSON.stringify({ selfWork: "先整理条件", aiHelp: "没有", nextTime: "先找关系" }) });
   assert.equal(reflection.response.status, 200);
   assert.equal(reflection.payload.session.stage, "completed");
-  assert.equal(reflection.payload.session.learningOutcome.status, "independent");
+  assert.equal(reflection.payload.session.learningOutcome.status, "recognized");
 
   const denied = await call(worker, env, "/api/teacher/sessions");
   assert.equal(denied.response.status, 403);
@@ -156,8 +156,7 @@ test("方程与几何走完五步，分别记录独立作答和点选证据", as
       original: "解方程 2x＋3＝11。",
       statement: "两边减 3 后得到 x＝8。",
       reasons: ["等式两边必须乘 2", "减 3 后左边仍是 2x", "题目缺少 x 的取值范围"],
-      transfer: { text: "3x＋2＝14。", focusPrompt: "两边减 2 后得到什么等式？", referenceProof: "3x＝12" },
-      answer: "3x＝12"
+      transfer: { text: "3x＋2＝14。", focusPrompt: "两边减 2 后得到什么等式？", referenceProof: "3x＝12", stepChoice: { options: ["3x＝14", "3x＝12", "x＝12"], correctIndex: 1 } }
     },
     {
       name: "几何",
@@ -217,9 +216,9 @@ test("方程与几何走完五步，分别记录独立作答和点选证据", as
       const bypass = await send(`${route}/transfer`, { text: "DE＝DF" });
       assert.equal(bypass.response.status, 400);
     }
-    const transfer = await send(`${route}/transfer`, example.transfer.stepChoice ? { stepOptionId: "option-2" } : { text: example.answer, evidence: "choice" });
+    const transfer = await send(`${route}/transfer`, { stepOptionId: "option-2" });
     assert.equal(transfer.payload.session.stage, "reflection");
-    assert.equal(transfer.payload.session.learningOutcome.stages.find(stage => stage.key === "transfer").status, example.transfer.stepChoice ? "recognized" : "independent");
+    assert.equal(transfer.payload.session.learningOutcome.stages.find(stage => stage.key === "transfer").status, "recognized");
     const completed = await send(`${route}/reflection`, { nextTime: "我会自己检查关键条件并写出依据。" });
     assert.equal(completed.payload.session.stage, "completed");
     assert.equal(completed.payload.session.learningOutcome.status, "recognized");
@@ -336,7 +335,7 @@ test("反思图片看不清保持第五阶段，补充文字后完成且不编�
   const analyzed = await call(worker, env, "/api/problem/analyze", { method: "POST", body: JSON.stringify({ grade: "八年级", problemText: "2+2=？" }) });
   const created = await call(worker, env, "/api/session", { method: "POST", body: JSON.stringify({ username: "验收学生", draftId: analyzed.payload.draftId, draft: analyzed.payload.draft }) });
   const prefix = `/api/session/${created.payload.session.id}`;
-  for (const [step, body] of [["initial", { known: "2", goal: "求和" }], ["help", { action: "understood" }], ["judgment", { verdict: "合理", reason: "条件足够" }], ["transfer", { text: "按同一方法完成" }]]) await call(worker, env, `${prefix}/${step}`, { method: "POST", body: JSON.stringify(body) });
+  for (const [step, body] of [["initial", { known: "2", goal: "求和" }], ["help", { action: "understood" }], ["judgment", { verdict: "合理", reason: "条件足够" }], ["transfer", { stepOptionId: "option-1" }]]) await call(worker, env, `${prefix}/${step}`, { method: "POST", body: JSON.stringify(body) });
   const blurry = await call(worker, env, `${prefix}/reflection`, { method: "POST", body: JSON.stringify({ imageData: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }) });
   assert.equal(blurry.payload.session.stage, "reflection");
   assert.equal(blurry.payload.session.completedAt, undefined);

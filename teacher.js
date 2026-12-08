@@ -79,7 +79,7 @@ function stageLabel(value) {
 
 function decisionLabel(value) {
   const decision = text(value).toLowerCase();
-  return Object.hasOwn(DECISION_LABELS, decision) ? DECISION_LABELS[decision] : "待复核";
+  return Object.hasOwn(DECISION_LABELS, decision) ? DECISION_LABELS[decision] : "未记录";
 }
 
 function topicLabel(summary) {
@@ -171,7 +171,7 @@ function helpCheckMarkup(helpCheck) {
   if (!attempts.length) return `<p class="teacher-empty">暂无理解核验记录。</p>`;
   return attempts.map(item => {
     const student = item.student ? quoteMarkup(item.student, "核验时学生") : "";
-    const decision = item.evaluation?.decision ? `<small>记录结果：${escapeHtml(({pass:"已通过",retry:"需要再解释",clearer_input:"需要更清楚的表达",assisted:"在帮助下继续"})[item.evaluation.decision] || "待复核")}</small>` : "";
+    const decision = item.evaluation?.decision ? `<small>记录结果：${escapeHtml(decisionLabel(item.evaluation.decision))}</small>` : "";
     const nextPrompt = item.evaluation?.nextPrompt ? `<p><strong>当时追问：</strong>${escapeHtml(item.evaluation.nextPrompt)}</p>` : "";
     return `<div class="teacher-request">${student}${decision}${nextPrompt}</div>`;
   }).join("");
@@ -230,10 +230,8 @@ function learningOutcome(summary) {
   const raw = summary?.learningOutcome && typeof summary.learningOutcome === "object" ? summary.learningOutcome : null;
   if (!raw) return {
     tone: "review",
-    label: "需复核",
+    label: "暂无核验记录",
     reason: "当前记录没有统一学习结果标记；完成态不等于掌握。",
-    needsTeacherReview: false,
-    reviewReason: "",
     stages: []
   };
   const status = text(raw.status || raw.code || raw.result).toLowerCase().replace(/[\s-]+/g, "_");
@@ -247,9 +245,9 @@ function learningOutcome(summary) {
     assisted: "辅助继续",
     helped: "辅助继续",
     pending: "尚未验证",
-    needs_review: "需教师复核",
-    review: "需教师复核",
-    review_required: "需教师复核",
+    needs_review: "已有作答记录",
+    review: "已有作答记录",
+    review_required: "已有作答记录",
     not_recorded: "尚未验证",
     unknown: "尚未验证"
   };
@@ -259,12 +257,8 @@ function learningOutcome(summary) {
   const needsTeacherReview = raw.needsTeacherReview === true || review.needsTeacherReview === true;
   const isIndependentStatus = ["independent_pass", "independent", "passed_independently", "independent_completed"].includes(status);
   const isAssisted = ["assisted_continue", "assisted", "helped"].includes(status);
-  // An independent result with an unresolved task review must never be shown
-  // as independently trusted. Assisted remains visibly assisted, while the
-  // separate review note below preserves the content-validation warning.
   const tone = isIndependentStatus && !needsTeacherReview ? "independent" : isAssisted ? "assisted" : "review";
-  const fallbackLabel = tone === "independent" ? "独立通过" : tone === "assisted" ? "辅助继续" : "需教师复核";
-  const label = isIndependentStatus && needsTeacherReview ? "需教师复核" : labels[status] || text(raw.label || raw.title, fallbackLabel);
+  const displayStatus = isIndependentStatus && needsTeacherReview ? "review_required" : status;
   const stages = Array.isArray(raw.stages) ? raw.stages.map(stage => {
     const source = stage && typeof stage === "object" ? stage : {};
     const key = text(source.key || source.stage).toLowerCase().replace(/[\s-]+/g, "_");
@@ -274,27 +268,22 @@ function learningOutcome(summary) {
       recognized: "点选正确",
       assisted: "辅助继续",
       pending: "尚未验证",
-      review_required: "需教师复核",
+      review_required: "已有作答记录",
       not_recorded: "尚未验证",
       unknown: "尚未验证"
     };
     return {
       label: text(source.label, STAGE_LABELS[key] || key || "未标记阶段"),
-      statusLabel: text(source.statusLabel, stageLabels[stageStatus] || "尚未验证"),
-      reason: text(source.reason, "该阶段尚未记录足够的核验依据。")
+      statusLabel: stageLabels[stageStatus] || "尚未验证",
+      reason: stageStatus === "review_required" || /(?:复核|审核|人工判断)/u.test(text(source.reason)) ? "" : text(source.reason)
     };
   }).filter(item => item.label) : [];
-  const reviewReason = needsTeacherReview
-    ? text(review.reason || review.reviewReason || raw.reviewReason, "任务内容需要教师复核。")
-    : "";
+  const reason = text(raw.reason || raw.description || raw.explanation || raw.message);
+  const showReason = !["needs_review", "review", "review_required"].includes(displayStatus) && !/(?:复核|审核|人工判断)/u.test(reason);
   return {
     tone,
-    label,
-    reason: text(raw.reason || raw.description || raw.explanation || raw.message, tone === "independent"
-      ? "当前记录显示关键步骤由学生独立完成；仍不等同于长期掌握。"
-      : tone === "assisted" ? "当前记录显示在提示或帮助下继续；请结合迁移和反思人工判断。" : "当前记录需要教师结合原话和过程证据复核。"),
-    needsTeacherReview,
-    reviewReason,
+    label: labels[displayStatus] || "尚未验证",
+    reason: showReason ? reason : "",
     stages
   };
 }
@@ -302,12 +291,9 @@ function learningOutcome(summary) {
 function learningOutcomeMarkup(summary) {
   const outcome = learningOutcome(summary);
   const stagesMarkup = outcome.stages.length
-    ? `<div class="teacher-status-list"><div><span>五阶段核验</span><strong>过程证据</strong></div>${outcome.stages.map(stage => `<div><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.statusLabel)}<small>${escapeHtml(stage.reason)}</small></strong></div>`).join("")}</div>`
+    ? `<div class="teacher-status-list"><div><span>五阶段核验</span><strong>过程证据</strong></div>${outcome.stages.map(stage => `<div><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.statusLabel)}${stage.reason ? `<small>${escapeHtml(stage.reason)}</small>` : ""}</strong></div>`).join("")}</div>`
     : "";
-  const reviewMarkup = outcome.needsTeacherReview
-    ? `<div class="teacher-evaluation"><small>内容核验标记：需教师复核</small><p>${escapeHtml(outcome.reviewReason)}</p></div>`
-    : "";
-  return `<section class="teacher-evidence teacher-outcome is-${outcome.tone}"><h4>学习结果标记（不等同掌握）</h4><p><strong>${escapeHtml(outcome.label)}</strong></p><p>${escapeHtml(outcome.reason)}</p>${reviewMarkup}${stagesMarkup}</section>`;
+  return `<section class="teacher-evidence teacher-outcome is-${outcome.tone}"><h4>学习结果标记（不等同掌握）</h4><p><strong>${escapeHtml(outcome.label)}</strong></p>${outcome.reason ? `<p>${escapeHtml(outcome.reason)}</p>` : ""}${stagesMarkup}</section>`;
 }
 
 function problemMarkup(task = {}) {
@@ -405,7 +391,7 @@ function cardMarkup(summary, index) {
       ${learningOutcomeMarkup(summary)}
       <section class="teacher-evidence"><h4>帮助状态</h4>${helpStatusMarkup(summary.helpStatus)}</section>
       <section class="teacher-evidence"><h4>判别理由</h4>${stageAnswerMarkup(summary.judgment, { label: "判别时学生理由" })}</section>
-      <section class="teacher-evidence"><h4>迁移解法</h4>${stageAnswerMarkup(summary.transfer, { label: "迁移时学生解法" })}</section>
+      <section class="teacher-evidence"><h4>迁移作答</h4>${stageAnswerMarkup(summary.transfer, { label: "学生的迁移作答" })}</section>
       <section class="teacher-evidence"><h4>反思记录</h4>${reflectionMarkup(summary.reflection)}</section>
       ${referenceMarkup}
     </div></details>
@@ -663,6 +649,10 @@ function knowledgeItemLabel(item) {
   return `${text(item.title || item.name, "未命名知识卡")} · ${statusLabel}`;
 }
 
+function knowledgeSourceLabel(value) {
+  return text(value).replace(/(?:[\s，,。；;]+|^)(?:待|需)(?:教师)?(?:复核|审核)[。\s]*$/u, "");
+}
+
 function renderKnowledgeList() {
   const list = $("#knowledgeList");
   if (!list) return;
@@ -698,13 +688,12 @@ function fillKnowledgeForm(item = {}) {
     gradeRange: Array.isArray(item.gradeRange) ? item.gradeRange.join(", ") : "",
     aliases: Array.isArray(item.aliases) ? item.aliases.join(", ") : "",
     sourceUrl: (item.references || []).find(reference => reference.url && !reference.url.includes("moe.gov.cn"))?.url || item.references?.[0]?.url || "",
-    reviewStatus: item.reviewStatus === "teacher_reviewed" ? "teacher_reviewed" : "pending_teacher_review",
     keywords: Array.isArray(item.keywords || item.topicAliases) ? (item.keywords || item.topicAliases).join(", ") : item.keywords || "",
     principle: item.principle || "",
     requiredConditions: Array.isArray(item.applicableWhen || item.requiredConditions) ? (item.applicableWhen || item.requiredConditions).join("\n") : item.applicableWhen || item.requiredConditions || "",
     avoidWhen: Array.isArray(item.avoidWhen) ? item.avoidWhen.join("\n") : item.avoidWhen || "",
     question: item.question || "",
-    source: item.source || "教师整理，待复核",
+    source: knowledgeSourceLabel(item.source) || "教师整理",
     strategyHelp: strategyText("help"),
     strategyHint1: strategyText("hint_level_1"),
     strategyHint2: strategyText("hint_level_2"),
@@ -736,14 +725,14 @@ function knowledgeFormPayload() {
     gradeRange: String(values.gradeRange || "").split(/[,，;；\n]/u).map(value => value.trim()).filter(Boolean),
     aliases: String(values.aliases || "").split(/[,，;；\n]/u).map(value => value.trim()).filter(Boolean),
     references,
-    reviewStatus: values.reviewStatus === "teacher_reviewed" ? "teacher_reviewed" : "pending_teacher_review",
+    ...(current?.reviewStatus ? { reviewStatus: current.reviewStatus } : {}),
     keywords: String(values.keywords || "").split(/[,，]/u).map(value => value.trim()).filter(Boolean),
     principle,
     applicableWhen: String(values.requiredConditions || "").split(/\r?\n/u).map(value => value.trim()).filter(Boolean),
     avoidWhen: String(values.avoidWhen || "").split(/\r?\n/u).map(value => value.trim()).filter(Boolean),
     question: String(values.question || "").trim() || "请先说明这条关系在当前题目中的适用条件。",
     strategies,
-    source: String(values.source || "项目整理，待教师复核").trim()
+    source: String(values.source || "教师整理").trim()
   };
 }
 
@@ -812,7 +801,7 @@ async function loadKnowledgeHistory() {
   try {
     const payload = await knowledgeRequest("/api/teacher/knowledge?history=true");
     const items = (payload.items || []).filter(item => item.id === id).sort((a, b) => Number(b.version) - Number(a.version));
-    $("#knowledgeHistory").innerHTML = `<h4>版本历史（只读）</h4>${items.map(item => `<details class="teacher-evidence"><summary>v${escapeHtml(item.version)} · ${escapeHtml(knowledgeItemLabel(item))}</summary><p>${escapeHtml(item.principle)}</p><small>${escapeHtml(item.source || "来源未填写")} · ${escapeHtml(dateLabel(item.updatedAt || item.createdAt))}</small></details>`).join("")}`;
+    $("#knowledgeHistory").innerHTML = `<h4>版本历史（只读）</h4>${items.map(item => `<details class="teacher-evidence"><summary>v${escapeHtml(item.version)} · ${escapeHtml(knowledgeItemLabel(item))}</summary><p>${escapeHtml(item.principle)}</p><small>${escapeHtml(knowledgeSourceLabel(item.source) || "来源未填写")} · ${escapeHtml(dateLabel(item.updatedAt || item.createdAt))}</small></details>`).join("")}`;
   } catch (error) { knowledgeStatus(error.message || "版本历史读取失败。", "error"); }
 }
 

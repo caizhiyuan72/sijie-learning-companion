@@ -89,6 +89,8 @@ const generatedTask = {
   },
   transferTask: {
     text: transferSecret,
+    focusPrompt: "证明两个三角形全等，应使用哪组条件？",
+    stepChoice: { options: ["只知道公共边", "两组对应边相等和公共边", "只知道一组对应角相等"], correctIndex: 1 },
     diagramDescription: "△PQR中PQ＝PR，M是QR中点，连接PM。",
     diagramSpec,
     knowledgePoint: "SSS全等与等腰三角形三线合一",
@@ -113,6 +115,8 @@ const generatedGeneralMathTask = {
   },
   transferTask: {
     text: "某商品先按原价的3/4出售，再打9折，求最后售价占原价的百分比。",
+    focusPrompt: "哪一个式子表示最后售价占原价的比例？",
+    stepChoice: { options: ["3/4＋9/10", "3/4×9/10", "9/10÷3/4"], correctIndex: 1 },
     diagramDescription: "",
     diagramSpec: null,
     knowledgePoint: "分数与百分数的连续运算",
@@ -903,7 +907,7 @@ test("判别最多允许两次，第二次通过后才解锁迁移题", async ()
   assert.equal(third.response.status, 409);
 });
 
-test("迁移题最多两次，第二次通过后进入反思并支持图片作答", async () => {
+test("迁移单选题最多两次，第二次选对后进入反思", async () => {
   const { id } = await createConfirmedSession();
   await request(`/api/session/${id}/initial`, {
     method: "POST",
@@ -929,7 +933,7 @@ test("迁移题最多两次，第二次通过后进入反思并支持图片作�
 
   const wrong = await request(`/api/session/${id}/transfer`, {
     method: "POST",
-    body: JSON.stringify({ text: "TRANSFER_WRONG：我只写出PM垂直QR，没有说明为什么。", answer: "TRANSFER_WRONG：只写结论。" })
+    body: JSON.stringify({ stepOptionId: "option-1" })
   });
   assert.equal(wrong.response.status, 200);
   assert.equal(responseDecision(wrong.body), "retry");
@@ -937,11 +941,7 @@ test("迁移题最多两次，第二次通过后进入反思并支持图片作�
 
   const right = await request(`/api/session/${id}/transfer`, {
     method: "POST",
-    body: JSON.stringify({
-      text: "TRANSFER_RIGHT：PQ＝PR、QM＝MR，PM是公共边，所以两三角形全等，再得对应角相等。",
-      answer: "TRANSFER_RIGHT：PQ＝PR、QM＝MR和PM＝PM，利用SSS证明全等。",
-      imageData: onePixelPng
-    })
+    body: JSON.stringify({ stepOptionId: "option-2" })
   });
   assert.equal(right.response.status, 200);
   assert.equal(responseDecision(right.body), "pass");
@@ -964,8 +964,8 @@ test("完成反思后区分流程完成与辅助继续，保留五阶段证据",
   await request(`/api/session/${id}/judgment`, { method: "POST", body: JSON.stringify({ verdict: "合理", reason: "JUDGE_FIRST：我暂时判断合理但依据不足。" }) });
   await finishChecked(id);
   await request(`/api/session/${id}/judgment`, { method: "POST", body: JSON.stringify({ verdict: "不合理", reason: "JUDGE_SECOND：仅凭等腰条件不能推出目标。" }) });
-  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ text: "TRANSFER_WRONG：只写结论。", answer: "TRANSFER_WRONG：只写结论。" }) });
-  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ text: "TRANSFER_RIGHT：用三边相等证明两三角形全等并推出对应角关系。", answer: "TRANSFER_RIGHT：用SSS证明全等。" }) });
+  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
+  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-2" }) });
 
   const reflection = await request(`/api/session/${id}/reflection`, {
     method: "POST",

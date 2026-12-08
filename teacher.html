@@ -178,7 +178,7 @@
       <form class="teacher-auth" id="teacherAuthForm" novalidate>
         <label for="teacherToken">教师口令</label>
         <div class="teacher-auth-row">
-          <input id="teacherToken" name="teacherToken" type="password" autocomplete="current-password" placeholder="本机可留空" aria-describedby="teacherMessage">
+          <input id="teacherToken" name="teacherToken" type="password" autocomplete="current-password" placeholder="请输入教师口令" aria-describedby="teacherMessage">
           <button class="ghost teacher-token-toggle" id="teacherTokenToggle" type="button" aria-controls="teacherToken" aria-pressed="false">显示</button>
           <button class="primary" type="submit">查看学习记录</button>
         </div>
@@ -284,11 +284,9 @@
             <label for="strategyReflection">反思</label><textarea id="strategyReflection" name="strategyReflection" rows="2"></textarea>
           </fieldset>
           <label for="knowledgeSource">来源说明</label>
-          <input id="knowledgeSource" name="source" placeholder="项目整理，待教师复核">
+          <input id="knowledgeSource" name="source" placeholder="教师整理">
           <label for="knowledgeSourceUrl">来源链接</label>
           <input id="knowledgeSourceUrl" name="sourceUrl" type="url" placeholder="https://…">
-          <label for="knowledgeReview">教师复核状态</label>
-          <select id="knowledgeReview" name="reviewStatus"><option value="pending_teacher_review">待教师复核</option><option value="teacher_reviewed">已教师复核</option></select>
           <div class="teacher-actions"><button class="primary" type="submit">保存草稿</button><button class="secondary" id="publishKnowledge" type="button">发布当前版本</button><button class="ghost" id="disableKnowledge" type="button">停用</button><button class="ghost" id="knowledgeHistoryButton" type="button">查看版本历史</button></div>
           <div id="knowledgeHistory" aria-live="polite"></div>
         </form>
@@ -296,6 +294,6 @@
     </details>
   </main>
 
-  <script type="module" src="/teacher.js?v=20261118-usernames"></script>
+  <script type="module" src="/teacher.js?v=20261119-learning"></script>
 </body>
 </html>

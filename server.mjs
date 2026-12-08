@@ -1,5 +1,5 @@
-import { advanceHelpOptions, helpOptionsForSession, resolveHelpSelection } from "./lib/help-options.mjs";
-import { requestPointHint, recordHelpSelection, withHelpRequest } from "./lib/help-request.mjs";
+import { advanceHelpOptions, resolveHelpSelection } from "./lib/help-options.mjs";
+import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "./lib/help-request.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { summarizeSession } from "./lib/teacher-summary.mjs";
 import { summarizeLearningOutcome, publicTaskReview } from "./lib/learning-outcome.mjs";
@@ -172,6 +172,8 @@ function studentBody(body = {}) {
 
 function publicSession(session, { includeKnowledge = false } = {}) {
   const safe = sanitizeSession(session, { includeUsername: false });
+  delete safe.whaleHelp;
+  delete safe.adaptiveHelp;
   safe.learningOutcome = summarizeLearningOutcome(session, { publicView: true });
   if (session.taskReview) safe.taskReview = publicTaskReview(session.taskReview);
   const references = Array.isArray(safe.knowledgeReferences) ? safe.knowledgeReferences : [];
@@ -575,11 +577,15 @@ async function handleApi(req, res, url) {
 
     if (match[2] === "initial") {
       submitInitial(session, body);
-      const evaluation = body.stuckPoint && session.answers.initial.stuckPoint
-        ? { decision: "retry", feedback: "已记录你的卡点。我们从一个小问题开始。", nextPrompt: "请指出题目中你能找到的一条条件，或在图上找到一个对应的点。", matchedIdeas: [], coreIssue: body.stuckPoint, confidence: null }
-        : await model.evaluateAnswer({ task, session, stage: STAGES.INITIAL, kind: "initial", answer: body });
+      const [evaluation, assessment] = await Promise.all([
+        body.stuckPoint && session.answers.initial.stuckPoint
+          ? { decision: "retry", feedback: "已记录你的卡点。我们从一个小问题开始。", nextPrompt: "请指出题目中你能找到的一条条件，或在图上找到一个对应的点。", matchedIdeas: [], coreIssue: body.stuckPoint, confidence: null }
+          : model.evaluateAnswer({ task, session, stage: STAGES.INITIAL, kind: "initial", answer: body }),
+        readHelpProgress({ task, session, body: { ...body, text: session.answers.initial.text }, model }).catch(() => null)
+      ]);
       recordKnowledgeReferences(session, evaluation, STAGES.INITIAL, "answer_evaluation");
       applyInitialEvaluation(session, evaluation);
+      if (session.stage === STAGES.HINT_1) applyHelpProgress({ task, session, assessment, text: session.answers.initial.text });
       await saveSession(session);
       await record(session, "initial_evaluated", { decision: evaluation.decision, confidence: evaluation.confidence });
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
@@ -589,6 +595,12 @@ async function handleApi(req, res, url) {
       return withHelpRequest(session.id, async () => {
         Object.assign(session, await requireSession(session.id));
         assertStage(session, [STAGES.HINT_1, STAGES.HINT_2, STAGES.HINT_3]);
+        if (body.action === "refresh_points") {
+          if (body.imageData) parseImageData(body.imageData);
+          const evaluation = await refreshHelpProgress({ task, session, body, model });
+          await saveSession(session);
+          return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
+        }
         if (body.action === "hint" || (!body.action && body.selectedStuckPointId)) {
           if (body.imageData) parseImageData(body.imageData);
           const hintStage = session.stage;
@@ -668,7 +680,6 @@ async function handleApi(req, res, url) {
         } catch (error) {
           throw markModelError(error, "hint_generation", req);
         }
-        const previousOptions = helpOptionsForSession(task, session).options;
         recordKnowledgeReferences(session, reply, session.stage, "hint_generation");
         unlockHint(session, hint);
         if (hint.level === 3) Object.assign(evaluation, { decision: "retry", feedback: "三级提示已给出，请解释一个关键关系来检查理解。", nextPrompt: "如果仍然卡住，请说明具体问题并提交给老师。" });
@@ -679,7 +690,7 @@ async function handleApi(req, res, url) {
           student: { ...(body.text ? { text: body.text } : {}), ...(body.imageData ? { image: { provided: true } } : {}) },
           reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) }
         };
-        advanceHelpOptions(task, session, { nextHelpOptions: reply.nextHelpOptions, reply, previousOptions });
+        advanceHelpOptions(task, session);
         if (flags.directAnswerRequest) session.riskCounts.directAnswerRequests += 1;
         if (reply.blocked) session.riskCounts.blockedLeaks += 1;
         if (flags.irrelevant) session.riskCounts.irrelevantInputs += 1;

@@ -20,16 +20,16 @@ function summary(outcome) {
   };
 }
 
-test("教师卡片明确区分独立通过、辅助继续和需复核", () => {
+test("教师卡片明确区分独立通过、辅助继续和已有作答记录", () => {
   assert.match(cardMarkup(summary({ status: "independent", label: "独立通过", description: "判别和迁移均有独立通过记录。" }), 0), /独立通过/u);
   assert.match(cardMarkup(summary({ status: "assisted", label: "辅助继续", description: "至少一个阶段在辅助下继续。" }), 0), /辅助继续/u);
-  assert.match(cardMarkup(summary({ status: "review_required", label: "需教师复核", description: "任务只通过结构校验。" }), 0), /需教师复核/u);
+  assert.match(cardMarkup(summary({ status: "review_required", label: "需教师复核", description: "任务只通过结构校验。" }), 0), /已有作答记录/u);
 });
 
 test("缺少统一结果标记时，教师卡片不把完成态当成掌握", () => {
   const html = cardMarkup(summary(undefined), 0);
   assert.match(html, /完成态不等于掌握/u);
-  assert.match(html, /需复核/u);
+  assert.match(html, /暂无核验记录/u);
 });
 
 test("教师卡片显示五阶段状态、理由和独立结果的复核降级", () => {
@@ -48,12 +48,12 @@ test("教师卡片显示五阶段状态、理由和独立结果的复核降级",
     description: "核心阶段有记录。",
     stages
   }), 0);
-  assert.match(html, /学习结果标记（不等同掌握）<\/h4><p><strong>需教师复核/u);
+  assert.match(html, /学习结果标记（不等同掌握）<\/h4><p><strong>已有作答记录/u);
   assert.match(html, /五阶段核验/u);
   assert.match(html, /先思/u);
   assert.match(html, /辅助继续/u);
   assert.match(html, /尚未验证/u);
-  assert.match(html, /任务只通过结构校验，需教师复核/u);
+  assert.doesNotMatch(html, /任务只通过结构校验，需教师复核/u);
 });
 
 test("教师卡片把点选卡点和学生原话分开显示", () => {

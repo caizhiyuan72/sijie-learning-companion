@@ -127,52 +127,35 @@ test("每轮提示后使用带轮次的卡点白名单，旧轮ID不能继续选
     ]
   };
   const session = { completedHints: ["h1"], answers: { helpSelections: [{ label: "我不知道从哪里开始" }] } };
-  const advanced = advanceHelpOptions(taskWithOptions, session, {
-    nextHelpOptions: [
-      { label: "我不明白刚才提示里的数量关系" },
-      { label: "我不会把提示用回原题" },
-      { label: "我不知道下一步怎么检查" }
-    ],
-    selectedStuckPoint: { label: "我不知道从哪里开始" },
-    reply: { message: "先找出题目给出的数量关系。" },
-    previousOptions: helpOptionsForTask(taskWithOptions).options
-  });
+  const advanced = advanceHelpOptions(taskWithOptions, session);
   assert.equal(advanced.round, 1);
-  assert.deepEqual(advanced.options.map(item => item.id), ["r1-point-1", "r1-point-2", "r1-point-3"]);
-  assert.equal(helpOptionsForSession(taskWithOptions, session).options[0].id, "r1-point-1");
+  assert.deepEqual(advanced.options.map(item => item.id), ["r1-step-1", "r1-step-2", "r1-step-3"]);
+  assert.equal(helpOptionsForSession(taskWithOptions, session).options[0].id, "r1-step-1");
   assert.throws(
     () => resolveHelpSelection(taskWithOptions, "point-1", session),
     error => error.code === "INVALID_HELP_SELECTION"
   );
-  assert.equal(resolveHelpSelection(taskWithOptions, "r1-point-2", session).id, "r1-point-2");
+  assert.equal(resolveHelpSelection(taskWithOptions, "r1-step-2", session).id, "r1-step-2");
   const publicRound = taskToPublic(taskWithOptions, { stage: "help", session, knowledgeCards: [] });
   assert.equal(publicRound.helpOptionsRound, 1);
-  assert.equal(publicRound.helpOptions[0].id, "r1-point-1");
+  assert.equal(publicRound.helpOptions[0].id, "r1-step-1");
 });
 
-test("两个会话的后续卡点互相隔离，旧会话没有session.helpOptions时也不重放初始组", () => {
-  const taskWithOptions = {
-    ...task,
-    helpOptions: [
-      { label: "我不知道题目给了哪些条件" },
-      { label: "我不知道该用哪个公式或定理" },
-      { label: "我不知道从哪里开始" }
-    ]
-  };
-  const first = { completedHints: ["h1"], answers: { helpSelections: [{ label: "我不知道从哪里开始" }] } };
-  const second = { completedHints: ["h1"], answers: { helpSelections: [{ label: "我不知道该用哪个公式或定理" }] } };
-  const firstOptions = helpOptionsForSession(taskWithOptions, first);
-  const secondOptions = helpOptionsForSession(taskWithOptions, second);
-  assert.equal(firstOptions.round, 1);
-  assert.equal(secondOptions.round, 1);
-  assert.notEqual(firstOptions.options[0].label, secondOptions.options[0].label);
-  assert.match(firstOptions.options[0].label, /从哪里开始/);
-  assert.match(secondOptions.options[0].label, /公式或定理/);
-  assert.match(firstOptions.options[0].id, /^r1-point-1$/u);
-  assert.equal(helpOptionsForSession(taskWithOptions, { completedHints: [] }).round, 0);
+test("按会话进度优先显示卡点并排除已掌握步骤", () => {
+  const steps = [
+    { id: "s1", label: "怎样从已知条件列式" },
+    { id: "s2", label: "怎样检查等式的两边" },
+    { id: "s3", label: "怎样验证所得结果" }
+  ];
+  const first = { adaptiveHelp: { steps, progress: { s1: "known", s2: "stuck" } } };
+  const second = { adaptiveHelp: { steps, progress: { s3: "stuck" } } };
+  assert.deepEqual(advanceHelpOptions(task, first).options.map(item => item.id), ["helpstep-s2", "helpstep-s3"]);
+  assert.deepEqual(advanceHelpOptions(task, second).options.map(item => item.id), ["helpstep-s3", "helpstep-s1", "helpstep-s2"]);
+  first.completedHints = ["h1"];
+  assert.deepEqual(advanceHelpOptions(task, first).options, []);
 });
 
-test("模型未给后续选项或重复上一整组时安全生成下一轮通用卡点", () => {
+test("暂无自适应卡点时保留题目卡点，并更新轮次", () => {
   const taskWithOptions = {
     ...task,
     helpOptions: [
@@ -182,18 +165,12 @@ test("模型未给后续选项或重复上一整组时安全生成下一轮通�
     ]
   };
   const session = { completedHints: ["h1", "h2"], answers: {} };
-  const result = advanceHelpOptions(taskWithOptions, session, {
-    nextHelpOptions: taskWithOptions.helpOptions,
-    selectedStuckPoint: { label: "我不知道该用哪个公式或定理" },
-    previousOptions: helpOptionsForTask(taskWithOptions).options
-  });
-  assert.equal(result.source, "generic");
+  const result = advanceHelpOptions(taskWithOptions, session);
+  assert.equal(result.source, "ai");
   assert.equal(result.round, 2);
   assert.ok(result.options.some(item => /公式或定理/.test(item.label)));
-  assert.ok(result.options.every(item => /^r2-point-\d+$/u.test(item.id)));
-  assert.equal(session.helpOptions.round, 2);
+  assert.ok(result.options.every(item => /^r2-step-\d+$/u.test(item.id)));
 });
-
 
 test("旧页面已用过提示但尚无轮次字段时可接续一次，随后拒绝旧ID", () => {
   const legacy = { completedHints: ["h1"], answers: { hint1: { reply: { message: "先找一个数量关系。" } } } };

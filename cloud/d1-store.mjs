@@ -160,10 +160,20 @@ export class D1Store {
     return rowPayload(row);
   }
 
-  async saveTask(task) {
+  async saveTask(task, { expectedUpdatedAt } = {}) {
     const value = task || {};
     const id = String(value.id || "");
     if (!id) throw new TypeError("任务缺少 id。");
+    if (expectedUpdatedAt !== void 0) {
+      await this._run(
+        "UPDATE tasks SET updated_at = ?, payload = ? WHERE id = ? AND json_extract(payload, '$.updatedAt') IS ?",
+        timestamp(value.updatedAt),
+        json(value),
+        id,
+        expectedUpdatedAt
+      );
+      return this.taskById(id);
+    }
     await this._run(
       "INSERT INTO tasks (id, updated_at, payload) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, payload = excluded.payload",
       id,

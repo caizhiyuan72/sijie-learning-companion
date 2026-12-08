@@ -24,6 +24,13 @@ test.after(() => {
   }
 });
 
+function taskWithTransferChoice() {
+  const task = structuredClone(sampleTask);
+  task.transferTask.focusPrompt = "应选哪组关系证明两个三角形全等？";
+  task.transferTask.stepChoice = { options: ["三组对应边相等", "只知道公共边", "只知道一组对应角相等"], correctIndex: 0 };
+  return task;
+}
+
 function response(content, { reasoning_content, finish_reason = "stop" } = {}) {
   const message = { content };
   if (reasoning_content !== undefined) message.reasoning_content = reasoning_content;
@@ -198,7 +205,7 @@ test("任务语义核验连续拒绝时会尝试一次结构化恢复", async ()
     calls += 1;
     const body = JSON.parse(options.body);
     const verifying = body.messages.some(message => String(message.content).includes("二次核验器"));
-    return response(JSON.stringify(verifying ? { valid: false, issues: ["候选内容过于复杂"] } : sampleTask));
+    return response(JSON.stringify(verifying ? { valid: false, issues: ["候选内容过于复杂"] } : taskWithTransferChoice()));
   }});
   client.setRuntimeKey("test-only-runtime-key");
   const result = await client.generateTask({
@@ -224,7 +231,7 @@ test("任务语义核验连续拒绝时会尝试一次结构化恢复", async ()
 });
 
 test("任务生成会保留经过规范化的AI卡点选项", async () => {
-  const candidate = structuredClone(sampleTask);
+  const candidate = taskWithTransferChoice();
   candidate.helpOptions = [
     { id: "conditions", label: "我不知道题目给了哪些条件" },
     { id: "method", label: "我不知道该用哪个公式或定理" },
@@ -256,7 +263,7 @@ test("任务生成会保留经过规范化的AI卡点选项", async () => {
 
 test("结构化恢复未完成语义核验时清空AI卡点并让公开层使用通用选项", async () => {
   let calls = 0;
-  const candidate = structuredClone(sampleTask);
+  const candidate = taskWithTransferChoice();
   candidate.helpOptions = [
     { label: "我不知道题目给了哪些条件" },
     { label: "我不知道该用哪个公式或定理" },
@@ -288,7 +295,7 @@ test("结构化恢复未完成语义核验时清空AI卡点并让公开层使用
   assert.equal(calls, 5);
 });
 
-test("同一次提示生成会返回规范化的下一轮卡点并携带最近提示历史", async () => {
+test("提示生成携带最近提示历史，卡点由独立的进度评估更新", async () => {
   const requests = [];
   const client = new DeepSeekClient("", { fetch: async (_url, options) => {
     const body = JSON.parse(options.body);
@@ -325,8 +332,8 @@ test("同一次提示生成会返回规范化的下一轮卡点并携带最近�
     hint: { level: 1, content: "先找题目中的对应量" },
     selectedStuckPoint: { id: "point-1", label: "我不知道题目给了哪些条件" }
   });
-  assert.deepEqual(result.nextHelpOptions.map(item => item.id), ["point-1", "point-2", "point-3"]);
-  assert.equal(result.nextHelpOptions[0].label, "我不明白刚才提示里的数量关系");
+  assert.equal(result.nextHelpOptions, undefined);
+  assert.equal(result.message, "先指出题目中两组对应的数量关系。");
   assert.equal(requests[0].max_tokens, 900);
   assert.match(requests[0].messages[0].content, /最近已给提示与点选历史/);
   assert.match(requests[0].messages[0].content, /上一轮提示/);
@@ -525,7 +532,7 @@ test("模型生成的题型保留小问与选项，作答核验收到迁移小�
       return response(JSON.stringify({ statement: "减 3 后得到 x＝8。", correctVerdict: "不合理", reason: "左边仍是 2x。", reasonChoice: { options: ["条件不足", "左边仍是 2x", "应当两边乘 2"], correctIndex: 1 } }));
     }
     if (prompt.includes("迁移题生成器")) {
-      return response(JSON.stringify({ text: "3x＋2＝14。", focusPrompt: "两边减 2 后得到什么等式？", knowledgePoint: "等式的性质", referenceProof: "3x＝12", answerOutline: "3x＝12", stepChoice: null }));
+      return response(JSON.stringify({ text: "3x＋2＝14。", focusPrompt: "两边减 2 后得到什么等式？", knowledgePoint: "等式的性质", referenceProof: "3x＝12", answerOutline: "3x＝12", stepChoice: { options: ["3x＝12", "3x＝14", "x＝12"], correctIndex: 0 } }));
     }
     return response('{"decision":"pass","feedback":"已写出关键一步。"}');
   }});
@@ -535,13 +542,13 @@ test("模型生成的题型保留小问与选项，作答核验收到迁移小�
   assert.equal(judgmentCard.reasonChoice.correctOptionId, "option-2");
   const { transferTask } = await client.generateTransferTask({ task });
   assert.equal(transferTask.focusPrompt, "两边减 2 后得到什么等式？");
-  assert.equal(transferTask.stepChoice, undefined);
+  assert.equal(transferTask.stepChoice.correctOptionId, "option-1");
   const result = await client.evaluateAnswer({ task: { ...task, transferTask }, stage: "transfer", kind: "transfer", answer: { text: "3x＝12" } });
   assert.equal(result.decision, "pass");
   assert.match(requests[4], /"focusPrompt":"两边减 2 后得到什么等式？"/u);
 });
 
-test("优先使用已核验的小问，旧任务在重新生成失败时可继续", async () => {
+test("优先使用已核验的单选题，旧题缺少选项时重新生成", async () => {
   const recoveryPrompts = [];
   const client = new DeepSeekClient("", { fetch: async (_url, options) => {
     const { messages } = JSON.parse(options.body);
@@ -551,14 +558,13 @@ test("优先使用已核验的小问，旧任务在重新生成失败时可继�
       : { text: "不完整的变式", focusPrompt: "写出下一步。" }));
   }});
   client.setRuntimeKey("test-only-runtime-key");
-  const saved = { text: "3x＋2＝14。", referenceProof: "3x＝12", focusPrompt: "两边减 2 后得到什么等式？" };
+  const saved = { text: "3x＋2＝14。", referenceProof: "3x＝12", knowledgePoint: "等式的性质", focusPrompt: "两边减 2 后得到什么等式？", stepChoice: { options: ["3x＝12", "3x＝14", "x＝12"], correctIndex: 0 } };
   const task = { isGeometryProof: false, taskReview: { status: "model_checked" }, transferTask: saved };
   assert.deepEqual((await client.generateTransferTask({ task })).transferTask, saved);
   assert.equal(recoveryPrompts.length, 0);
   const legacy = { text: saved.text, referenceProof: saved.referenceProof };
-  assert.deepEqual((await client.generateTransferTask({ task: { ...task, transferTask: legacy } })).transferTask, legacy);
-  assert.equal(recoveryPrompts.length, 4);
-  assert.match(recoveryPrompts[2], /新题缺少等式右边的数值/);
+  await assert.rejects(() => client.generateTransferTask({ task: { ...task, transferTask: legacy } }), { code: "AI_VERIFICATION_FAILED" });
+  assert.ok(recoveryPrompts.length > 0);
 });
 
 

@@ -1,8 +1,8 @@
 import { advanceHelpOptions, helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
-import { requestPointHint, recordHelpSelection, withHelpRequest } from "../lib/help-request.mjs";
+import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "../lib/help-request.mjs";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "../lib/task-schema.mjs";
-import { resolveStageChoice } from "../lib/stage-choice.mjs";
+import { normalizeStageChoice, resolveStageChoice } from "../lib/stage-choice.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "../lib/guardrails.mjs";
 import { summarizeLearningOutcome, publicTaskReview } from "../lib/learning-outcome.mjs";
 import { summarizeSession } from "../lib/teacher-summary.mjs";
@@ -152,11 +152,13 @@ function taskReviewFromGeneration(generated = {}) {
 
 function publicSession(session, { includeKnowledge = false } = {}) {
   const safe = sanitizeSession(session, { includeUsername: false });
+  delete safe.whaleHelp;
+  delete safe.adaptiveHelp;
   safe.learningOutcome = summarizeLearningOutcome(session, { publicView: true });
   if (session.taskReview) safe.taskReview = publicTaskReview(session.taskReview);
   const references = Array.isArray(safe.knowledgeReferences) ? safe.knowledgeReferences : [];
   delete safe.knowledgeReferences;
-  if (includeKnowledge && references.length) safe.knowledgeReferences = references.map(item => ({ id: item.id, version: item.version, title: item.title, stage: item.stage, purpose: item.purpose }));
+  if (includeKnowledge && references.length) safe.knowledgeReferences = references.map((item) => ({ id: item.id, version: item.version, title: item.title, stage: item.stage, purpose: item.purpose }));
   return safe;
 }
 
@@ -250,28 +252,24 @@ class WorkerModel extends DeepSeekClient {
 
 async function handleApi(request, env, store, model, url) {
   if (!isSameOrigin(request)) return json(403, { error: "请求来源不受支持。", code: "BAD_ORIGIN" });
-
   if (request.method === "GET" && url.pathname === "/api/status") {
     const status = await model.status();
     return json(200, { configured: status.configured, available: status.available, model: status.model, mode: status.mode });
   }
-
   if (request.method === "POST" && url.pathname === "/api/ai/config") {
     return json(403, { error: "云端服务不接受网页提交的模型密钥，请由管理员在 Cloudflare Secret 中配置。", code: "REMOTE_CONFIG_DISABLED" });
   }
-
   if (request.method === "GET" && url.pathname === "/api/teacher/sessions") {
     const expected = String(env.TEACHER_TOKEN || "");
     const provided = request.headers.get("x-teacher-token") || "";
     if (!expected || !equalSecret(expected, provided)) return json(403, { error: "教师口令不正确，或云端尚未配置 TEACHER_TOKEN。" });
     const tasks = await store.tasks();
-    const sessions = (await store.sessions()).map(session => ({
-      ...summarizeSession(session, tasks.find(task => task.id === session.taskId) || {}),
-      learningOutcome: summarizeLearningOutcome(session)
+    const sessions = (await store.sessions()).map((session2) => ({
+      ...summarizeSession(session2, tasks.find((task2) => task2.id === session2.taskId) || {}),
+      learningOutcome: summarizeLearningOutcome(session2)
     }));
     return json(200, { sessions });
   }
-
   if (url.pathname.startsWith("/api/teacher/knowledge")) {
     const expected = String(env.TEACHER_TOKEN || "");
     const provided = request.headers.get("x-teacher-token") || "";
@@ -281,22 +279,21 @@ async function handleApi(request, env, store, model, url) {
     const matchKnowledge = url.pathname.match(/^\/api\/teacher\/knowledge\/([^/]+)\/(publish|disable)$/);
     if (request.method === "POST" && matchKnowledge) {
       const id = decodeURIComponent(matchKnowledge[1]);
-      const body = await readJson(request, 32 * 1024);
-      const item = matchKnowledge[2] === "publish" ? await publishKnowledge(store, id, body) : await disableKnowledge(store, id, body);
+      const body2 = await readJson(request, 32 * 1024);
+      const item = matchKnowledge[2] === "publish" ? await publishKnowledge(store, id, body2) : await disableKnowledge(store, id, body2);
       return json(200, { item });
     }
     return json(405, { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" });
   }
-
   if (request.method === "POST" && url.pathname === "/api/problem/analyze") {
-    const body = await readJson(request);
-    const grade = cleanText(body.grade) || "初中";
-    const problemText = cleanText(body.problemText || body.text);
-    if (!problemText && !body.imageData) return json(400, { error: "请先输入题目文字或上传题目图片。", code: "EMPTY_PROBLEM_INPUT" });
-    const parsedImage = parseImageData(body.imageData);
+    const body2 = await readJson(request);
+    const grade = cleanText(body2.grade) || "初中";
+    const problemText = cleanText(body2.problemText || body2.text);
+    if (!problemText && !body2.imageData) return json(400, { error: "请先输入题目文字或上传题目图片。", code: "EMPTY_PROBLEM_INPUT" });
+    const parsedImage = parseImageData(body2.imageData);
     let result;
     try {
-      result = await model.analyzeProblem({ grade, problemText, imageData: body.imageData || null });
+      result = await model.analyzeProblem({ grade, problemText, imageData: body2.imageData || null });
     } catch (error) {
       throw markModelError(error, "recognition", request);
     }
@@ -307,27 +304,31 @@ async function handleApi(request, env, store, model, url) {
     const studentDraft = draftForStudent(analysis);
     const clarification = analysis.clarification || analysis.feedback || (analysis.needsClarification ? "图片或题意暂时无法确认，请重新拍摄或补充文字。" : "");
     return json(200, {
-      draftId: draft.id, draft: studentDraft, problem: studentDraft,
-      analysis: { ...analysis, clarification }, decision: analysis.needsClarification ? "clearer_input" : "pass",
-      confidence: analysis.confidence, needsClarification: analysis.needsClarification,
-      clarification, verified: result.verified === true
+      draftId: draft.id,
+      draft: studentDraft,
+      problem: studentDraft,
+      analysis: { ...analysis, clarification },
+      decision: analysis.needsClarification ? "clearer_input" : "pass",
+      confidence: analysis.confidence,
+      needsClarification: analysis.needsClarification,
+      clarification,
+      verified: result.verified === true
     });
   }
-
   if (request.method === "POST" && url.pathname === "/api/session") {
-    const body = await readJson(request);
-    const username = normalizeUsername(body.username);
+    const body2 = await readJson(request);
+    const username = normalizeUsername(body2.username);
     if (!username) return json(400, { error: "请输入 1–32 个字符的用户名。", code: "INVALID_USERNAME" });
-    const savedDraft = await store.draft(String(body.draftId || ""));
-    const submittedRecognition = body.problem || body.recognition || body.recognizedProblem || body.analysis;
-    if (!savedDraft && !(body.confirmed === true && submittedRecognition)) return json(400, { error: "识题结果已失效，请重新识别题目。", code: "DRAFT_NOT_FOUND" });
+    const savedDraft = await store.draft(String(body2.draftId || ""));
+    const submittedRecognition = body2.problem || body2.recognition || body2.recognizedProblem || body2.analysis;
+    if (!savedDraft && !(body2.confirmed === true && submittedRecognition)) return json(400, { error: "识题结果已失效，请重新识别题目。", code: "DRAFT_NOT_FOUND" });
     const sourceAnalysis = savedDraft?.analysis || normalizeProblemAnalysis(submittedRecognition);
     if (sourceAnalysis.isMathProblem === false) return json(422, { error: sourceAnalysis.clarification || "题目仍需重新拍摄或补充文字后再识别。", code: "PROBLEM_NEEDS_CLARIFICATION", decision: "clearer_input" });
-    const analysis = editableAnalysis(sourceAnalysis, { ...body.draft, ...body.problem, grade: body.grade });
+    const analysis = editableAnalysis(sourceAnalysis, { ...body2.draft, ...body2.problem, grade: body2.grade });
     if (analysis.needsClarification || sourceAnalysis.needsClarification) {
       if (typeof model.revalidateProblem === "function") {
         try {
-          const verified = await model.revalidateProblem({ analysis, imageData: body.imageData || null });
+          const verified = await model.revalidateProblem({ analysis, imageData: body2.imageData || null });
           if (verified?.analysis) Object.assign(analysis, verified.analysis);
           analysis.needsClarification = Boolean(verified?.needsClarification || verified?.analysis?.needsClarification);
           analysis.clarification = verified?.clarification || verified?.analysis?.clarification || "";
@@ -337,71 +338,80 @@ async function handleApi(request, env, store, model, url) {
       }
     }
     if (analysis.needsClarification) return json(422, { error: analysis.clarification || "题目仍需重新拍摄或补充文字后再识别。", code: "PROBLEM_NEEDS_CLARIFICATION", decision: "clearer_input", retryable: true, step: "verification" });
-    if (!analysis.problemText || !analysis.proofGoal || (analysis.isGeometryProof && !analysis.diagramDescription)) return json(400, { error: analysis.isGeometryProof ? "请补全题目文字、求证目标和图形关系后再开始。" : "请补全题目文字和求解目标后再开始。", code: "INCOMPLETE_CONFIRMED_PROBLEM" });
+    if (!analysis.problemText || !analysis.proofGoal || analysis.isGeometryProof && !analysis.diagramDescription) return json(400, { error: analysis.isGeometryProof ? "请补全题目文字、求证目标和图形关系后再开始。" : "请补全题目文字和求解目标后再开始。", code: "INCOMPLETE_CONFIRMED_PROBLEM" });
     let generated;
     try {
-      generated = await model.generateTask({ analysis, imageData: body.imageData || null });
+      generated = await model.generateTask({ analysis, imageData: body2.imageData || null });
     } catch (error) {
       markModelError(error, "task_generation", request);
       const retryable = new Set(["AI_VERIFICATION_FAILED", "MODEL_JSON_INVALID", "MODEL_EMPTY_CONTENT", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_FAILED", "MODEL_TIMEOUT", "MODEL_NOT_CONFIGURED"]);
       if (retryable.has(error?.code)) return json(409, { error: error.code === "MODEL_NOT_CONFIGURED" ? "AI服务暂不可用，请联系管理员配置模型。" : "AI正在整理学习任务，但这次结果没有通过核验。请再次点击确认，题目不需要重新上传。", code: error.code === "MODEL_NOT_CONFIGURED" ? "MODEL_NOT_CONFIGURED" : "TASK_GENERATION_RETRY", retryable: true });
       throw error;
     }
-    const taskReview = taskReviewFromGeneration(generated);
-    const task = { ...generated.task, taskReview, diagramPath: savedDraft?.imagePath || null };
-    await store.saveTask(task);
-    const session = createSession(task.id, undefined, { username });
-    session.taskReview = structuredClone(taskReview);
-    recordKnowledgeReferences(session, generated, STAGES.INITIAL, "task_generation");
-    await store.saveSession(sanitizeSession(session));
-    await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "session_started", source: savedDraft?.imagePath ? "student_image" : "student_text", recognitionConfidence: analysis.confidence });
+    const taskReview2 = taskReviewFromGeneration(generated);
+    const task2 = { ...generated.task, taskReview: taskReview2, diagramPath: savedDraft?.imagePath || null };
+    await store.saveTask(task2);
+    const session2 = createSession(task2.id, void 0, { username });
+    session2.taskReview = structuredClone(taskReview2);
+    recordKnowledgeReferences(session2, generated, STAGES.INITIAL, "task_generation");
+    await store.saveSession(sanitizeSession(session2));
+    await store.event({ sessionId: session2.id, taskId: session2.taskId, stage: session2.stage, type: "session_started", source: savedDraft?.imagePath ? "student_image" : "student_text", recognitionConfidence: analysis.confidence });
     return json(201, {
-      session: publicSession(session),
-      task: await publicTask(task, session, store),
+      session: publicSession(session2),
+      task: await publicTask(task2, session2, store),
       generation: {
         mode: generated.mode || "live",
         verified: generated.verified !== false,
-        needsTeacherReview: taskReview.needsTeacherReview,
-        reviewReason: publicTaskReview(taskReview).reason
+        needsTeacherReview: taskReview2.needsTeacherReview,
+        reviewReason: publicTaskReview(taskReview2).reason
       }
     });
   }
-
   const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|transfer|reflection))?$/);
   if (!match) return json(404, { error: "接口不存在。" });
   const session = await store.session(match[1]);
   if (!session) return json(404, { error: "会话不存在或已失效。" });
-  const task = await store.taskById(session.taskId);
+  let task = await store.taskById(session.taskId);
   if (!task) return json(404, { error: "学习任务不存在，请重新导入题目。" });
-  if (request.method === "GET" && !match[2]) return json(200, { session: publicSession(session), task: await publicTask(task, session, store), events: await store.events(session.id) });
+  if (request.method === "GET" && !match[2]) {
+    if (session.stage === STAGES.TRANSFER && !normalizeStageChoice(task.transferTask?.stepChoice)) {
+      task = await prepareTransfer(task, session, model, store, { resume: true });
+    }
+    return json(200, { session: publicSession(session), task: await publicTask(task, session, store), events: await store.events(session.id) });
+  }
   if (request.method !== "POST") return json(405, { error: "Method not allowed" });
   const body = studentBody(await readJson(request));
-
-
   if (match[2] === "initial") {
     submitInitial(session, body);
-    const evaluation = body.stuckPoint && session.answers.initial.stuckPoint
-      ? { decision: "retry", feedback: "已记录你的卡点。我们从一个小问题开始。", nextPrompt: "请指出题目中你能找到的一条条件，或在图上找到一个对应的点。", matchedIdeas: [], coreIssue: body.stuckPoint, confidence: null }
-      : await model.evaluateAnswer({ task, session, stage: STAGES.INITIAL, kind: "initial", answer: body });
+    const [evaluation, assessment] = await Promise.all([
+      body.stuckPoint && session.answers.initial.stuckPoint ? { decision: "retry", feedback: "已记录你的卡点。我们从一个小问题开始。", nextPrompt: "请指出题目中你能找到的一条条件，或在图上找到一个对应的点。", matchedIdeas: [], coreIssue: body.stuckPoint, confidence: null } : model.evaluateAnswer({ task, session, stage: STAGES.INITIAL, kind: "initial", answer: body }),
+      readHelpProgress({ task, session, body: { ...body, text: session.answers.initial.text }, model }).catch(() => null)
+    ]);
     recordKnowledgeReferences(session, evaluation, STAGES.INITIAL, "answer_evaluation");
     applyInitialEvaluation(session, evaluation);
+    if (session.stage === STAGES.HINT_1) applyHelpProgress({ task, session, assessment, text: session.answers.initial.text });
     await store.saveSession(sanitizeSession(session));
     await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "initial_evaluated", decision: evaluation.decision, confidence: evaluation.confidence });
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
   }
-
   if (match[2] === "help") {
     return withHelpRequest(session.id, async () => {
       Object.assign(session, await store.session(session.id));
       assertStage(session, [STAGES.HINT_1, STAGES.HINT_2, STAGES.HINT_3]);
-      if (body.action === "hint" || (!body.action && body.selectedStuckPointId)) {
+      if (body.action === "refresh_points") {
+        if (body.imageData) parseImageData(body.imageData);
+        const evaluation2 = await refreshHelpProgress({ task, session, body, model });
+        await store.saveSession(sanitizeSession(session));
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: evaluation2 });
+      }
+      if (body.action === "hint" || !body.action && body.selectedStuckPointId) {
         if (body.imageData) parseImageData(body.imageData);
         const hintStage = session.stage;
         const result = await requestPointHint({ task, session, body, model });
         recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
         await store.saveSession(sanitizeSession(session));
         if (result.hintLevel) await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "hint_delivered", hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: Boolean(result.reply?.blocked) });
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.reply ? { reply: { action: result.reply.action, message: result.reply.message, blocked: Boolean(result.reply.blocked) } } : {}) });
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...result.reply ? { reply: { action: result.reply.action, message: result.reply.message, blocked: Boolean(result.reply.blocked) } } : {} });
       }
       if (body.action === "teacher") {
         if (body.imageData) parseImageData(body.imageData);
@@ -413,19 +423,19 @@ async function handleApi(request, env, store, model, url) {
         return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: { decision: "retry", feedback: "卡点和提示记录已保存到教师看板。你可以继续整理想法；这不代表老师已经收到通知。" } });
       }
       if (body.action === "understood") {
-        const evaluation = { decision: "assisted", feedback: "你选择直接进入判别；接下来请核验AI的解题建议。", matchedIdeas: [], coreIssue: "", nextPrompt: "", confidence: null };
+        const evaluation2 = { decision: "assisted", feedback: "你选择直接进入判别；接下来请核验AI的解题建议。", matchedIdeas: [], coreIssue: "", nextPrompt: "", confidence: null };
         await prepareJudgment(task, session, model, store);
-        finishHelp(session, { action: "understood", studentText: body.text || "我懂了", reason: "self_declared", assisted: true, evaluation });
+        finishHelp(session, { action: "understood", studentText: body.text || "我懂了", reason: "self_declared", assisted: true, evaluation: evaluation2 });
         await store.saveSession(sanitizeSession(session));
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: evaluation2 });
       }
       const prompt = "请用自己的话写出你现在确定的一条数学关系；如果能说出依据，也可以一起补上。";
-      if ((!body.text && !body.imageData) || isHelpCompletionSignal(body.text) || /^(我)?(已理解|理解了|懂了|会了|可以继续)[。！!\s]*$/u.test(body.text)) {
-        const evaluation = { decision: "retry", feedback: "先用一句具体理由检查一下理解。", nextPrompt: prompt, matchedIdeas: [], coreIssue: "尚未提供理解依据", confidence: null };
+      if (!body.text && !body.imageData || isHelpCompletionSignal(body.text) || /^(我)?(已理解|理解了|懂了|会了|可以继续)[。！!\s]*$/u.test(body.text)) {
+        const evaluation2 = { decision: "retry", feedback: "先用一句具体理由检查一下理解。", nextPrompt: prompt, matchedIdeas: [], coreIssue: "尚未提供理解依据", confidence: null };
         session.answers.helpCheck ||= { attempts: [] };
-        session.answers.helpCheck.attempts.push({ text: body.text || "", evaluation, at: new Date().toISOString() });
+        session.answers.helpCheck.attempts.push({ text: body.text || "", evaluation: evaluation2, at: new Date().toISOString() });
         await store.saveSession(sanitizeSession(session));
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: "question", message: prompt } });
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: evaluation2, reply: { action: "question", message: prompt } });
       }
       const flags = classifyStudentInput(body.text, { task });
       const evaluation = flags.offTopic ? { decision: "retry", feedback: flags.offTopicReason || "你使用的公式与当前题目条件不匹配，请先回到题目给出的数量和关系。", matchedIdeas: [], coreIssue: "使用了与题型不匹配的公式", nextPrompt: "请先指出题目中的一个已知量或比例关系。", confidence: null } : await model.evaluateAnswer({ task, session, stage: session.stage, kind: "help", answer: body });
@@ -438,18 +448,26 @@ async function handleApi(request, env, store, model, url) {
         await store.saveSession(sanitizeSession(session));
         return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
       }
-      if (body.action === "finish") { await store.saveSession(sanitizeSession(session)); return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: "question", message: evaluation.nextPrompt || prompt } }); }
-      if (evaluation.decision === "clearer_input") { await store.saveSession(sanitizeSession(session)); return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation }); }
+      if (body.action === "finish") {
+        await store.saveSession(sanitizeSession(session));
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: "question", message: evaluation.nextPrompt || prompt } });
+      }
+      if (evaluation.decision === "clearer_input") {
+        await store.saveSession(sanitizeSession(session));
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
+      }
       const hint = availableHint(task, session);
-      if (!hint) { await store.saveSession(sanitizeSession(session)); return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: { ...evaluation, decision: "retry", nextPrompt: "三级提示已用完。请说明具体卡点并提交给老师，或解释一个关键关系来检查理解。" } }); }
+      if (!hint) {
+        await store.saveSession(sanitizeSession(session));
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: { ...evaluation, decision: "retry", nextPrompt: "三级提示已用完。请说明具体卡点并提交给老师，或解释一个关键关系来检查理解。" } });
+      }
       const reply = await model.generateHint({ task, session, studentText: body.text, studentImageData: body.imageData, hint });
-      const previousOptions = helpOptionsForSession(task, session).options;
       recordKnowledgeReferences(session, reply, session.stage, "hint_generation");
       unlockHint(session, hint);
       if (hint.level === 3) Object.assign(evaluation, { decision: "retry", feedback: "三级提示已给出，请解释一个关键关系来检查理解。", nextPrompt: "如果仍然卡住，请说明具体问题并提交给老师。" });
       recordHintEvaluation(session, hint.level, evaluation);
-      session.answers[`hint${hint.level}`] = { ...session.answers[`hint${hint.level}`], at: new Date().toISOString(), student: { ...(body.text ? { text: body.text } : {}), ...(body.imageData ? { image: { provided: true } } : {}) }, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } };
-      advanceHelpOptions(task, session, { nextHelpOptions: reply.nextHelpOptions, reply, previousOptions });
+      session.answers[`hint${hint.level}`] = { ...session.answers[`hint${hint.level}`], at: new Date().toISOString(), student: { ...body.text ? { text: body.text } : {}, ...body.imageData ? { image: { provided: true } } : {} }, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } };
+      advanceHelpOptions(task, session);
       if (flags.directAnswerRequest) session.riskCounts.directAnswerRequests += 1;
       if (reply.blocked) session.riskCounts.blockedLeaks += 1;
       if (flags.irrelevant) session.riskCounts.irrelevantInputs += 1;
@@ -457,34 +475,31 @@ async function handleApi(request, env, store, model, url) {
       return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } });
     });
   }
-
   if (match[2] === "judgment") {
     assertStage(session, STAGES.JUDGMENT);
     const verdict = cleanText(body.verdict);
-    const selected = body.reasonOptionId === undefined ? null : resolveStageChoice(task.judgmentCard?.reasonChoice, body.reasonOptionId, { verdict, correctVerdict: task.judgmentCard?.correctVerdict });
+    const selected = body.reasonOptionId === void 0 ? null : resolveStageChoice(task.judgmentCard?.reasonChoice, body.reasonOptionId, { verdict, correctVerdict: task.judgmentCard?.correctVerdict });
     const input = selected ? { verdict, reason: selected.text } : body;
     const evaluation = selected?.evaluation || await model.evaluateAnswer({ task, session, stage: STAGES.JUDGMENT, kind: "judgment", answer: { verdict, reason: body.reason || body.text, imageData: body.imageData } });
     recordKnowledgeReferences(session, evaluation, STAGES.JUDGMENT, "answer_evaluation");
     submitJudgment(session, input, evaluation);
     const storedEvaluation = session.answers.judgment.evaluation;
-    if (session.stage === STAGES.TRANSFER) { if (storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason); await prepareTransfer(task, session, model, store); }
+    if (session.stage === STAGES.TRANSFER) {
+      if (storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
+      await prepareTransfer(task, session, model, store);
+    }
     await store.saveSession(sanitizeSession(session));
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
   }
-
   if (match[2] === "transfer") {
     assertStage(session, STAGES.TRANSFER);
-    const selected = task.transferTask?.stepChoice || body.stepOptionId !== undefined ? resolveStageChoice(task.transferTask?.stepChoice, body.stepOptionId) : null;
-    const input = selected ? { answer: selected.text } : body;
-    const evaluation = selected?.evaluation || await model.evaluateAnswer({ task, session, stage: STAGES.TRANSFER, kind: "transfer", answer: body });
-    recordKnowledgeReferences(session, evaluation, STAGES.TRANSFER, "answer_evaluation");
-    submitTransfer(session, input, evaluation);
+    const selected = resolveStageChoice(task.transferTask?.stepChoice, body.stepOptionId);
+    submitTransfer(session, { answer: selected.text }, selected.evaluation);
     const storedEvaluation = session.answers.transfer.evaluation;
     if (session.stage === STAGES.REFLECTION && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.transferTask.referenceProof || task.transferTask.answerOutline);
     await store.saveSession(sanitizeSession(session));
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
   }
-
   if (match[2] === "reflection") {
     assertStage(session, STAGES.REFLECTION);
     const reflectionEvaluation = await model.evaluateAnswer({ task, session, stage: STAGES.REFLECTION, kind: "reflection", answer: body });
@@ -534,8 +549,12 @@ async function prepareJudgment(task, session, model, store) {
   return generated.judgmentCard;
 }
 
-async function prepareTransfer(task, session, model, store) {
+async function prepareTransfer(task, session, model, store, { resume = false } = {}) {
   const generated = await model.generateTransferTask({ task, session });
+  if (resume) {
+    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(task.updatedAt) || 0) + 1)).toISOString();
+    return store.saveTask({ ...task, transferTask: generated.transferTask, updatedAt }, { expectedUpdatedAt: task.updatedAt ?? null });
+  }
   recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
   task.transferTask = generated.transferTask;
   task.updatedAt = new Date().toISOString();

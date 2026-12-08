@@ -143,7 +143,10 @@ function showRequestError(form, step, error, retry) {
   const stepLabels = { processing: "处理图片", upload: "上传图片", recognition: "题目识别", verification: "结果核验", task_generation: "学习任务生成", hint_generation: "生成提示", answer_evaluation: "作答判定", judgment_generation: "准备判别建议", transfer_generation: "准备迁移题", connection: "连接AI服务", server: "服务处理" };
   const actualStep = stepLabels[error?.step] || step;
   const elapsed = Number.isFinite(Number(error?.elapsedMs)) ? ` · 用时：${escapeHtml(error.elapsedMs)}ms` : "";
-  wrapper.innerHTML = `<strong>${escapeHtml(actualStep)}失败</strong><p>${escapeHtml(error?.message || "请求失败，请稍后重试。")}</p><small>步骤：${escapeHtml(actualStep)} · 请求编号：${escapeHtml(requestId)}${elapsed} · ${retryable ? "可以重试" : "请检查输入后再试"}</small>${retryable && typeof retry === "function" ? `<button class="secondary retry-button" type="button">重试</button>` : ""}`;
+  const nextStep = error?.code === "MODEL_INSUFFICIENT_BALANCE"
+    ? "余额恢复后可再次提交"
+    : retryable ? "可以重试" : "请检查输入后再试";
+  wrapper.innerHTML = `<strong>${escapeHtml(actualStep)}失败</strong><p>${escapeHtml(error?.message || "请求失败，请稍后重试。")}</p><small>步骤：${escapeHtml(actualStep)} · 请求编号：${escapeHtml(requestId)}${elapsed} · ${nextStep}</small>${retryable && typeof retry === "function" ? `<button class="secondary retry-button" type="button">重试</button>` : ""}`;
   form.append(wrapper);
   wrapper.querySelector(".retry-button")?.addEventListener("click", () => {
     wrapper.remove();
@@ -598,10 +601,10 @@ function historyItems() {
 }
 
 const GENERIC_HELP_OPTIONS = Object.freeze([
-  { id: "conditions", label: "不知道题目给了哪些条件" },
-  { id: "method", label: "不知道要用哪个公式或定理" },
-  { id: "start", label: "不知道从哪里开始" },
-  { id: "unsure", label: "不确定自己卡在哪里" }
+  { id: "conditions", label: "看懂了条件，但不知道能推出什么关系" },
+  { id: "method", label: "想到一个公式或定理，但不知道本题能不能用" },
+  { id: "start", label: "已经列出式子或找到关系，不知道下一步怎么做" },
+  { id: "unsure", label: "有了结果，但不知道怎么验证或说明依据" }
 ]);
 
 function selectedHelpPoint(value = {}) {
@@ -615,6 +618,7 @@ function selectedHelpPoint(value = {}) {
 
 function helpOptions() {
   const source = Array.isArray(state.task?.helpOptions) ? state.task.helpOptions : [];
+  if (["prepared", "adaptive"].includes(state.task?.helpOptionsSource) && !source.length) return [];
   const values = source.length ? source : GENERIC_HELP_OPTIONS;
   const seen = new Set();
   const items = values.map((value, index) => {
@@ -680,30 +684,33 @@ function helpTemplate() {
   const cards = Array.isArray(state.task?.knowledgeCards) ? state.task.knowledgeCards : [];
   const knowledgeHtml = cards.length ? `<details class="knowledge-panel help-collapsible"><summary>相关知识卡 <span>${cards.length} 张 · 请先核对适用条件</span></summary><p>以下内容是一般知识，可能与本题不完全适用，请结合题目条件判断。</p><div class="knowledge-cards">${cards.map(knowledgeCardMarkup).join("")}</div></details>` : "";
   const options = helpOptions();
+  const adaptive = ["prepared", "adaptive"].includes(state.task?.helpOptionsSource);
   const selectedId = asText(state.formDrafts.help?.selectedOptionId);
   const latestMessage = helpLatestMessage();
   const hasHint = helpHasHint();
+  const canCheck = hasHint || (adaptive && !options.length);
   const showEvaluationFeedback = state.lastHelpAction && state.evaluation && asText(state.evaluation.feedback) && state.lastHelpAction !== "hint";
   const inputDraft = state.formDrafts.help || {};
   const supplementOpen = Boolean(inputDraft.supplementOpen || inputDraft.checkOpen);
   const canSubmit = Boolean(selectedId || inputDraft.text || state.answerImages.help);
   const exhausted = Boolean(state.session?.helpExhausted || state.session?.hintsExhausted || hintsUsed >= 3);
+  const helpLevels = ["第一级求助", "第二级求助", "第三级求助"];
   return `<section class="stage-card help-stage-card">
-    <div class="help-heading-row"><h3 id="helpStageHeading" tabindex="-1">${hasHint ? "这一步还有哪里不明白？" : "你卡在哪个地方？"}</h3></div>
-    ${latestMessage ? `<div class="help-latest" role="status"><div class="help-latest-label"><span class="evaluation-dot" aria-hidden="true"></span><strong>刚才的提示</strong></div><p>${escapeHtml(latestMessage)}</p></div>` : ""}
+    <div class="help-heading-row"><h3 id="helpStageHeading" tabindex="-1">${exhausted ? "求助回顾" : helpLevels[hintsUsed]}</h3></div>
+    ${latestMessage ? `<div class="help-latest" role="status"><div class="help-latest-label"><span class="evaluation-dot" aria-hidden="true"></span><strong>${hintsUsed ? `${helpLevels[Math.min(3, hintsUsed) - 1]}的引导问题` : "思阶的引导问题"}</strong></div><p>${escapeHtml(latestMessage)}</p></div>` : ""}
     ${showEvaluationFeedback ? `<div class="help-feedback" role="status"><p>${escapeHtml(state.evaluation.feedback)}</p>${asText(state.evaluation.nextPrompt) ? `<span>${escapeHtml(state.evaluation.nextPrompt)}</span>` : ""}</div>` : ""}
     <form id="helpForm" class="field-stack" novalidate>
       <fieldset class="help-options-field choice-field">
-        <legend><span class="visually-hidden">卡点</span><small class="help-options-meta">已用 ${hintsUsed}/3 次提示</small></legend>
-        <div class="help-option-grid">${options.map(item => `<label class="help-option"><input type="radio" name="selectedStuckPointId" value="${escapeHtml(item.id)}"${item.id === selectedId ? " checked" : ""}><span>${escapeHtml(item.label)}</span></label>`).join("")}</div>
+        <legend>${hasHint ? "这一步会了？可以直接选后面卡住的地方。" : "选一个你卡住的步骤"}<small class="help-options-meta">已用 ${hintsUsed}/3 次引导</small></legend>
+        ${options.length ? `<div class="help-option-grid">${options.map(item => `<label class="help-option"><input type="radio" name="selectedStuckPointId" value="${escapeHtml(item.id)}"${item.id === selectedId ? " checked" : ""}><span>${escapeHtml(item.label)}</span></label>`).join("")}</div>` : "<p>这一级没有新的卡点。可以补充你还在犹豫的地方，或检查理解。</p>"}
       </fieldset>
       <details id="helpInputPanel" class="help-collapsible help-input-panel"${supplementOpen ? " open" : ""}>
-        <summary>${hasHint ? "写一句你自己的理解" : "补充文字或图片（可选）"}</summary>
-        ${answerComposer("help", "text", hasHint ? "你的理解" : "补充说明")}
-        ${hasHint ? `<div class="help-check-actions"><button class="secondary" id="finishHelp" type="button" disabled>提交理解核验</button></div>` : ""}
+        <summary>${adaptive ? "写下我做到哪一步" : hasHint ? "补充卡点或说明你的理解" : "补充文字或图片（可选）"}</summary>
+        ${answerComposer("help", "text", "补充说明")}
+        ${adaptive || canCheck ? `<div class="help-check-actions">${adaptive ? '<button class="secondary" id="refreshHelpPoints" type="button" disabled>按我的作答更新卡点</button>' : ""}${canCheck ? '<button class="secondary" id="finishHelp" type="button" disabled>提交理解核验</button>' : ""}</div>` : ""}
       </details>
-      <div class="form-actions help-actions">${exhausted ? `<button class="primary" id="requestTeacherHelp" type="button"${canSubmit ? "" : " disabled"}>提交给老师</button>` : `<button class="primary" id="helpPrimarySubmit" type="submit"${canSubmit ? "" : " disabled"}>帮我理解</button>`}</div>
-      ${hasHint ? `<div class="help-followup-actions"><button class="ghost" id="understoodHelp" type="button">我懂了，进入判别</button><button class="secondary" id="checkHelp" type="button" aria-controls="helpInputPanel" aria-expanded="${supplementOpen ? "true" : "false"}">检查我的理解</button></div>` : ""}
+      <div class="form-actions help-actions">${exhausted ? `<button class="primary" id="requestTeacherHelp" type="button"${canSubmit ? "" : " disabled"}>提交给老师</button>` : `<button class="primary" id="helpPrimarySubmit" type="submit"${canSubmit ? "" : " disabled"}>获取引导</button>`}</div>
+      ${canCheck ? `<div class="help-followup-actions"><button class="ghost" id="understoodHelp" type="button">我懂了，进入判别</button><button class="secondary" id="checkHelp" type="button" aria-controls="helpInputPanel" aria-expanded="${supplementOpen ? "true" : "false"}">检查我的理解</button></div>` : ""}
     </form>
     ${knowledgeHtml}
     ${historyHtml}
@@ -836,16 +843,15 @@ function transferTemplate() {
   const transfer = transferTask();
   const focusPrompt = asText(transfer.focusPrompt);
   const options = transfer.stepOptions || [];
-  const spec = transfer.diagramSpec || transfer.diagram || (state.task || {}).diagramSpec;
   return `<section class="stage-card">
     <div class="stage-number">阶段四 · 迁移</div>
-    <h3>换一道题，${options.length ? "选出关键一步" : "自己试一步"}</h3>
+    <h3>换一道题，选出关键一步</h3>
     ${evaluationCard()}
-    <div class="transfer-task"><span>迁移题</span><p>${escapeHtml(asText(transfer.text || transfer.problemText, "迁移题正在准备，请稍候重试。"))}</p></div>
+    <div class="transfer-task"><span>迁移题</span><p>${escapeHtml(asText(transfer.text || transfer.problemText, "迁移题正在准备。"))}</p></div>
     <div class="diagram-render" id="transferDiagram" hidden></div>
     <form id="transferForm" class="field-stack" novalidate>
-      ${options.length ? stageChoiceMarkup("stepOptionId", focusPrompt, options) : answerComposer("transfer", "answer", focusPrompt || "写出关键一步", "一行算式或一句依据")}
-      <div class="form-actions"><button class="primary" type="submit">提交迁移作答</button></div>
+      ${options.length ? stageChoiceMarkup("stepOptionId", focusPrompt, options) : ""}
+      <div class="form-actions">${options.length ? `<button class="primary" type="submit">提交迁移作答</button>` : `<button class="primary" id="reloadTransfer" type="button">重新加载选项</button>`}</div>
     </form>
   </section>`;
 }
@@ -1176,7 +1182,7 @@ function renderStudent() {
   }
   bindForms();
   restoreFormDrafts();
-  if (stage === "transfer") drawDiagram($("#transferDiagram"), transferTask().diagramSpec || transferTask().diagram || state.task?.diagramSpec);
+  if (stage === "transfer") drawDiagram($("#transferDiagram"), transferTask().diagramSpec || transferTask().diagram);
   renderMath();
   setMobileScreen(activeMobileScreen(), { focus: false });
 }
@@ -1427,9 +1433,11 @@ function updateHelpSubmitState() {
   const primary = $("#helpPrimarySubmit");
   const teacher = $("#requestTeacherHelp");
   const finish = $("#finishHelp");
+  const refresh = $("#refreshHelpPoints");
   if (primary) primary.disabled = busy || !hasInput;
   if (teacher) teacher.disabled = busy || !hasInput;
   if (finish) finish.disabled = busy || (!text && !state.answerImages.help);
+  if (refresh) refresh.disabled = busy || (!text && !state.answerImages.help);
 }
 
 function setHelpBusy(form, busy, label = "处理中…") {
@@ -1550,6 +1558,29 @@ function bindForms() {
     rememberFormDraft("help", { text: event.currentTarget.value });
     updateHelpSubmitState();
   });
+  $("#refreshHelpPoints")?.addEventListener("click", async event => {
+    const form = event.currentTarget.form;
+    if (state.imageBusy || form.dataset.busy === "true") return;
+    const answer = formAnswer(form, "help");
+    if (!hasAnswer(answer)) return;
+    rememberFormDraft("help", { text: answer.text, supplementOpen: true });
+    state.lastHelpAction = "refresh_points";
+    setHelpBusy(form, true, "正在分析你的作答…");
+    try {
+      const response = await api(`/api/session/${encodeURIComponent(state.session.id)}/help`, {
+        method: "POST", body: JSON.stringify({ action: "refresh_points", text: answer.text, imageData: answer.imageData })
+      });
+      acceptResponse(response);
+      rememberFormDraft("help", { selectedOptionId: "" });
+      renderStudent();
+      $("#helpStageHeading")?.focus();
+      toast(asText(response.evaluation?.feedback, "已根据作答检查卡点。"));
+    } catch (error) {
+      setHelpBusy(form, false);
+      toast(error.message, true);
+      showRequestError(form, "更新卡点", error, () => $("#refreshHelpPoints")?.click());
+    }
+  });
   $("#helpInputPanel")?.addEventListener("toggle", event => {
     rememberFormDraft("help", { supplementOpen: event.currentTarget.open, checkOpen: event.currentTarget.open });
     $("#checkHelp")?.setAttribute("aria-expanded", String(event.currentTarget.open));
@@ -1651,18 +1682,27 @@ function bindForms() {
     event.preventDefault();
     const form = event.currentTarget;
     const beforeStage = canonicalStage(state.session?.stage);
-    if (state.imageBusy) return toast("图片还在处理中，请稍候。", true);
     const stepOption = form.elements.stepOptionId?.value;
-    const answer = formAnswer(form, "transfer", "answer");
-    if (stepOption === "") return toast("请选择一个选项。", true);
-    if (!stepOption && !hasAnswer(answer)) return toast("请写出关键一步，或上传手写步骤。", true);
-    rememberFormDraft("transfer", { text: answer.text, stepOptionId: stepOption });
-    const payload = stepOption ? { stepOptionId: stepOption } : { answer: answer.text, text: answer.text, imageData: answer.imageData };
+    if (!stepOption) return toast("请选择一个选项。", true);
+    rememberFormDraft("transfer", { stepOptionId: stepOption });
     setBusy(form, true, "正在核验这一步…");
     try {
-      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/transfer`, { method: "POST", body: JSON.stringify(payload) });
+      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: stepOption }) });
       acceptResponse(result); clearAnswerImageIfAdvanced("transfer", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "transfer" ? "已记录，再看看反馈。" : "关键一步已记录，请完成反思。 ");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "迁移核验", error, () => form.requestSubmit()); }
+  });
+  $("#reloadTransfer")?.addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}`);
+      acceptResponse(result);
+      renderStudent();
+    } catch (error) {
+      button.disabled = false;
+      toast(error.message, true);
+      showRequestError(button.form, "加载迁移选项", error, () => button.click());
+    }
   });
   $("#reflectionForm")?.addEventListener("submit", async event => {
     event.preventDefault();

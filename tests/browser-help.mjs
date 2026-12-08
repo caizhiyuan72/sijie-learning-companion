@@ -244,7 +244,7 @@ async function main() {
   const executablePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   const browser = await chromium.launch({ ...(existsSync(executablePath) ? { executablePath } : {}), headless: true });
   try {
-    const mobile = await openHelpPage(browser, baseUrl, { viewport: { width: 390, height: 844 }, mobile: true, config: { hintDelayMs: 250 } });
+    const mobile = await openHelpPage(browser, baseUrl, { viewport: { width: 390, height: 844 }, mobile: true, config: { hintDelayMs: 900 } });
     const { page, context, requests } = mobile;
     assert.equal(await page.locator("#helpPrimarySubmit").isDisabled(), true, "未选卡点时主按钮应禁用");
     assert.equal(await page.locator(".help-option").count(), 4, "初始应显示四个卡点");
@@ -254,15 +254,16 @@ async function main() {
     await page.locator(".help-option input").first().focus();
     await page.keyboard.press("ArrowDown");
     assert.equal(await page.locator(".help-option input").nth(1).isChecked(), true, "键盘方向键应可选择卡点");
-    const pendingHint = page.click("#helpPrimarySubmit");
-    await page.waitForTimeout(50);
+    await Promise.all([
+      page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/help")),
+      page.click("#helpPrimarySubmit")
+    ]);
     assert.equal(await page.locator("#helpPrimarySubmit").isDisabled(), true, "提示请求期间主按钮应禁用");
-    await pendingHint;
     await page.waitForSelector(".help-latest");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "helpStageHeading", "提示成功重绘后键盘焦点应回到本轮主标题");
     assert.equal(await page.locator(".help-option input:checked").count(), 0, "第一轮提示成功后不应预选新卡点");
     assert.equal(await page.locator("#helpPrimarySubmit").isDisabled(), true, "等待新卡点时主按钮应禁用");
-    assert.equal(await page.locator(".help-options-meta").innerText(), "根据刚才的提示整理 · 已用 1/3 次提示");
+    assert.equal(await page.locator(".help-options-meta").innerText(), "已用 1/3 次引导");
     assert.equal(await page.locator(".help-latest").evaluate(element => Boolean(element.compareDocumentPosition(document.querySelector(".help-options-field")) & Node.DOCUMENT_POSITION_FOLLOWING)), true, "最新提示应位于新卡点之前");
     assert.equal(requests.at(-1)?.body.selectedStuckPointId, "point-2");
     assert.equal(requests.at(-1)?.body.action, "hint", "主按钮始终请求提示模式");
