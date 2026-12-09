@@ -121,6 +121,7 @@ const task = {
 async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = false } = {}) {
   const calls = [];
   let reviewAttempts = 0;
+  let initial = {};
   await page.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -140,11 +141,12 @@ async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = 
       return json(route, { session: { id: "session-ui-qa", stage: "initial_thinking", answers: {}, completedHints: [] }, task });
     }
     if (url.pathname.endsWith("/initial")) {
-      return json(route, { session: { id: "session-ui-qa", stage: "judgment", answers: {}, completedHints: [] }, task, evaluation: { decision: "pass", feedback: "先思已记录。" } });
+      initial = request.postDataJSON();
+      return json(route, { session: { id: "session-ui-qa", stage: "judgment", answers: { initial }, completedHints: [] }, task, evaluation: { decision: "pass", feedback: "先思已记录。" } });
     }
     if (url.pathname.endsWith("/judgment")) {
       return json(route, {
-        session: { id: "session-ui-qa", stage: judgmentRetry ? "judgment" : writtenTransfer ? "error_review" : "transfer", answers: {}, completedHints: [] },
+        session: { id: "session-ui-qa", stage: judgmentRetry ? "judgment" : writtenTransfer ? "error_review" : "transfer", answers: { initial }, completedHints: [] },
         task: { ...task, errorReviewCauses: [{ id: "reasoning", label: "推理漏了一步" }] },
         evaluation: { decision: judgmentRetry ? "retry" : "pass", feedback: judgmentRetry ? "请再核对等式两边的同一运算。" : "判断已记录。", nextPrompt: "写出同一运算。" }
       });
@@ -152,6 +154,7 @@ async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = 
     if (writtenTransfer && url.pathname.endsWith("/error-review")) {
       const body = request.postDataJSON();
       if (body.action === "suggest") return json(route, { suggestion: { cause: "reasoning", causeLabel: "推理漏了一步", evidence: "只处理了左边" } });
+      if (body.correction === "我懂了") return json(route, { error: "请说明实际改了什么。", code: "REPAIR_NEEDS_EVIDENCE" }, 422);
       if (++reviewAttempts === 1) return json(route, { error: "生成暂时失败", retryable: true }, 502);
       return json(route, {
         session: { id: "session-ui-qa", stage: "transfer", answers: { errorReview: body }, completedHints: [] },
@@ -291,10 +294,12 @@ async function main() {
       await page.fill("#studentUsername", "错因验收");
       await page.click("#draftForm button[type=submit]");
       await page.fill("#initialKnown", "2x=4");
+      await page.fill("#initialFirstIdea", "只处理了左边，漏掉右边。");
       await page.click("#initialForm button[type=submit]");
       await page.locator("#judgmentForm input[value=合理]").check({ force: true });
       await page.fill("#judgment-answer-text", "等式两边同时除以2。");
       await page.click("#judgmentForm button[type=submit]");
+      assert.equal(await page.locator("#reviewOriginalStep").inputValue(), "只处理了左边，漏掉右边。");
       await page.fill("#reviewOriginalStep", "只处理了左边，没有处理右边。");
       await page.click("#suggestErrorCause");
       await page.waitForSelector("#reviewSuggestion");
@@ -303,6 +308,10 @@ async function main() {
       assert.equal(await page.locator('#stepper li.is-current').getAttribute('data-step'), "error_review");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       await page.selectOption("#reviewCause", "reasoning");
+      await page.fill("#reviewCorrection", "我懂了");
+      await page.click("#errorReviewForm button[type=submit]");
+      await page.waitForSelector("#errorReviewForm .request-error");
+      assert.equal(await page.locator("#reviewCorrection").inputValue(), "我懂了");
       await page.fill("#reviewCorrection", "等式两边一起除以2。");
       await page.click("#errorReviewForm button[type=submit]");
       await page.waitForSelector("#errorReviewForm .request-error");

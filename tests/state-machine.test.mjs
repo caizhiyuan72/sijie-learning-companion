@@ -56,6 +56,9 @@ test("六步状态路径按顺序完成，先思支持宽松表达", () => {
   assert.equal(session.stage, STAGES.ERROR_REVIEW);
   assert.throws(() => submitTransfer(session, { text: "直接跳到迁移" }), { code: "STAGE_SKIP_BLOCKED" });
   assert.throws(() => submitErrorReview(session, { cause: "condition", originalStep: "只看图形" }), { code: "INVALID_ERROR_REVIEW" });
+  for (const correction of ["只看图形。", "我懂了！", "答案是90°。"]) {
+    assert.throws(() => submitErrorReview(session, { cause: "condition", originalStep: "只看图形", correction }), { code: "INVALID_ERROR_REVIEW" });
+  }
   assert.equal(session.answers.errorReview, undefined);
   submitErrorReview(session, { cause: "condition", originalStep: "只凭图上的角相等", correction: "由中点得到 BD＝CD，再用公共边与等腰条件。" });
   assert.equal(session.answers.errorReview.cause, "condition");

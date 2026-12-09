@@ -184,8 +184,9 @@ function evaluationMarkup(evaluation) {
   const decision = text(evaluation.decision);
   const feedback = text(evaluation.feedback);
   const nextPrompt = text(evaluation.nextPrompt);
+  const basis = text(evaluation.writtenEvidence?.quote);
   if (!decision && !feedback && !nextPrompt) return "";
-  return `<div class="teacher-evaluation">${decision ? `<small>记录结果：${escapeHtml(decisionLabel(decision))}</small>` : ""}${feedback ? `<p>${escapeHtml(feedback)}</p>` : ""}${nextPrompt ? `<p><strong>下一步追问：</strong>${escapeHtml(nextPrompt)}</p>` : ""}</div>`;
+  return `<div class="teacher-evaluation">${decision ? `<small>记录结果：${escapeHtml(decisionLabel(decision))}</small>` : ""}${basis ? `<p><strong>${evaluation.writtenEvidence.source === "image" ? "采用的手写依据" : "采用的文字依据"}</strong> ${escapeHtml(basis)}</p>` : ""}${feedback ? `<p>${escapeHtml(feedback)}</p>` : ""}${nextPrompt ? `<p><strong>下一步追问：</strong>${escapeHtml(nextPrompt)}</p>` : ""}</div>`;
 }
 
 function stageAnswerMarkup(answer, { label, empty = "暂未记录" } = {}) {

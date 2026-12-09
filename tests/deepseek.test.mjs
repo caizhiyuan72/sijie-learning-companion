@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { sampleTask } from "../lib/sample-task.mjs";
+import { normalizeErrorReview } from "../lib/error-review.mjs";
+import { evaluateTransferAnswer } from "../lib/transfer-answer.mjs";
 
 const previous = {
   key: process.env.DEEPSEEK_API_KEY,
@@ -478,11 +480,13 @@ test("持久化知识检索结果按请求注入与返回，停用后无静态�
   assert.doesNotMatch(requests[2].messages[0].content, /参考知识卡|审核比例卡/);
 });
 
-test("识别与核验共享总时限，提取耗尽时限后不再发送核验请求", async () => {
+test("识别与核验共享总时限，提取耗尽时限后不再发送核验请求", async t => {
   let calls = 0;
+  let clock = 1000;
+  t.mock.method(Date, "now", () => clock);
   const client = new DeepSeekClient("", { retryDelayMs: 0, fetch: async () => {
     calls++;
-    await new Promise(resolve => setTimeout(resolve, 8));
+    clock += 8;
     return response('{"candidate":true}');
   }});
   client.setRuntimeKey("test-only-runtime-key");
@@ -580,4 +584,96 @@ test("反思三个独立文字字段进入模型，不再被误当成空作答",
   const text = requests[0].messages[1].content;
   assert.match(text, /我先整理条件/);assert.match(text, /AI给了一个提示/);assert.match(text, /下次先检查适用条件/);
   assert.match(requests[0].messages[0].content, /不能编造学生未写过/);
+});
+
+const priceProblem = {
+  grade: "七年级", title: "连续百分比变价", isMathProblem: true, isGeometryProof: false,
+  problemText: "商品原价100元，先涨20%，再降20%，最后的价格是多少？",
+  proofGoal: "求最终价格", referenceProof: "100×1.2×0.8＝96元。"
+};
+
+test("自编同题两种错因经过核对进入动态出题，未知错因走通用变式", async () => {
+  const examples = [
+    {
+      review: { cause: "concept", originalStep: "涨20%与降20%抵消，所以还是100元。", correction: "降价以涨后的120元为基数，所以120×0.8＝96元。" },
+      text: "一种商品先降价20%，再涨价恢复原价。",
+      focusPrompt: "写出恢复原价时涨价率的关系式，并说明以什么为基数。",
+      proof: "现价是原价的0.8倍，以现价为基数，所需涨幅为(1－0.8)÷0.8＝25%。"
+    },
+    {
+      review: { cause: "calculation", originalStep: "100×1.2×0.8＝100元。", correction: "100×1.2＝120，再算120×0.8＝96元，原来是乘法算错。" },
+      text: "某商品现价是原价的1.1倍，结算时按现价的一半支付。",
+      focusPrompt: "分两步说明实付是原价的多少倍。",
+      proof: "把原价看成1，现价是1.1，实付系数为1.1×0.5＝0.55。"
+    },
+    {
+      review: { cause: "unsure" },
+      text: "某商品降价后的价格为原价的75%。",
+      focusPrompt: "写出说明降价率的算式。",
+      proof: "少付的部分占原价的1－0.75＝25%。"
+    }
+  ];
+  const questions = [];
+  for (const example of examples) {
+    const review = normalizeErrorReview(example.review);
+    const stages = [];
+    const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+      const { messages } = JSON.parse(options.body);
+      const system = messages[0].content;
+      if (system.includes("核对初中生对原题中一处错误的修正")) {
+        stages.push("check");
+        assert.equal(JSON.parse(messages.at(-1).content).correction, review.correction);
+        return response(JSON.stringify({ valid: true, evidence: review.correction }));
+      }
+      if (system.includes("二次核验器")) return response(JSON.stringify({ valid: true }));
+      stages.push("generate");
+      const prompt = messages.at(-1).content;
+      if (review.cause === "unsure") assert.doesNotMatch(prompt, /学生确认的错因与改正记录/u);
+      else {
+        assert.ok(prompt.includes(review.originalStep));
+        assert.ok(prompt.includes(review.correction));
+        assert.ok(prompt.includes(review.causeLabel));
+      }
+      return response(JSON.stringify({ text: example.text, focusPrompt: example.focusPrompt, conditionChange: "改变要求的判断任务", knowledgePoint: "百分比与基数", referenceProof: example.proof }));
+    } });
+    client.setRuntimeKey("test-only-runtime-key");
+    const result = await client.generateTransferTask({ task: priceProblem, session: { answers: { errorReview: review } } });
+    assert.equal(result.transferTask.responseMode, "written");
+    assert.deepEqual(stages, review.cause === "unsure" ? ["generate"] : ["check", "generate"]);
+    questions.push(result.transferTask.text);
+  }
+  assert.equal(new Set(questions).size, 3);
+});
+
+test("恢复价格的书面迁移须有依据，后续算错时可记录关键式正确", async () => {
+  const focusPrompt = "写出恢复原价时的涨幅算式，并说明基数。";
+  const task = { ...priceProblem, transferTask: { responseMode: "written", text: "先降价20%，再涨多少才能恢复原价？", focusPrompt } };
+  const quote = "以现价为基数，涨幅为(1－0.8)÷0.8";
+  const cases = [
+    { answer: "按原价算100×25%，所以是25%。", modelResult: { decision: "retry" }, expected: "retry" },
+    { answer: "答案是25%。", expectedError: "TRANSFER_EVIDENCE_REQUIRED" },
+    { answer: `${quote}＝20%。`, modelResult: { decision: "pass", writtenEvidence: { source: "text", quote } }, expected: "pass" },
+    { answer: "因为涨回去需要增加，所以25%。", modelResult: { decision: "pass" }, expected: "retry" },
+    { answer: "因为涨回去需要增加，所以25%。", modelResult: { decision: "pass", writtenEvidence: { source: "text", quote } }, expected: "retry" },
+    { answer: quote, modelResult: { decision: "pass", writtenEvidence: { source: "image", quote } }, expected: "retry" }
+  ];
+  for (const item of cases) {
+    let calls = 0;
+    const model = { evaluateAnswer: async () => { calls += 1; return item.modelResult; } };
+    const evaluate = () => evaluateTransferAnswer({ task, session: {}, body: { answer: item.answer }, model });
+    if (item.expectedError) {
+      await assert.rejects(evaluate, { code: item.expectedError });
+      assert.equal(calls, 0);
+      continue;
+    }
+    const result = await evaluate();
+    assert.equal(result.evaluation.decision, item.expected);
+    assert.equal(result.evaluation.writtenEvidence?.quote, item.expected === "pass" ? quote : undefined);
+  }
+  const photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const photoResult = await evaluateTransferAnswer({
+    task, session: {}, body: { imageData: photo },
+    model: { evaluateAnswer: async () => ({ decision: "pass", writtenEvidence: { source: "image", quote } }) }
+  });
+  assert.deepEqual(photoResult.evaluation.writtenEvidence, { source: "image", quote });
 });

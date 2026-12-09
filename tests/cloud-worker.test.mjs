@@ -56,7 +56,12 @@ class FakeModel {
     };
   }
   generateTask() { return { task: structuredClone(sampleTask), mode: "test", verified: true }; }
-  evaluateAnswer() { return { decision: "pass", feedback: "已完成当前步骤。", matchedIdeas: ["关键关系"], coreIssue: "", nextPrompt: "", confidence: 0.95 }; }
+  evaluateAnswer({ kind, answer } = {}) {
+    return {
+      decision: "pass", feedback: "已完成当前步骤。", matchedIdeas: ["关键关系"], coreIssue: "", nextPrompt: "", confidence: 0.95,
+      ...(kind === "transfer" && answer?.text ? { writtenEvidence: { source: "text", quote: answer.text } } : {})
+    };
+  }
   generateHint() { return { action: "hint", message: "请指出一条关键关系。", blocked: false, verified: true }; }
   generateJudgmentCard() { return { judgmentCard: structuredClone(sampleTask.judgmentCard), mode: "test", verified: true }; }
   generateTransferTask({ session } = {}) {
@@ -271,6 +276,7 @@ test("方程与几何走完六步，保留判别点选和独立迁移作答", as
     assert.equal(evidence.errorReview.originalStep, example.review.originalStep);
     assert.equal(evidence.errorReview.correction, example.review.correction);
     assert.equal(evidence.transferQuestion, example.transfer.text);
+    assert.deepEqual(evidence.transfer.evaluation.writtenEvidence, { source: "text", quote: example.answer });
     assert.match(evidence.task.problemText, /2\+2|2x|ABC/u);
     assert.deepEqual(evidence.retryNotes.map(({ stage, feedback }) => ({ stage, feedback })), [
       { stage: "判别", feedback: `未通过的点选：合理 · ${example.reasons[1]}` }

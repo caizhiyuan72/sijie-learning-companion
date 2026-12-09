@@ -153,6 +153,7 @@ function operationFor(body) {
   const text = requestText(body);
   if (text.includes("二次核验器")) return "verify";
   if (text.includes("只判断这个步骤能看出的首要问题")) return "error-review";
+  if (text.includes("核对初中生对原题中一处错误的修正")) return "repair-check";
   if (text.includes("你是初中数学迁移题生成器") && text.includes("给一题短作答题")) return "written-transfer-generation";
   if (hasMarker(text, "BLURRY_IMAGE")) return "analyze-blurry";
   if (hasMarker(text, "NON_GEOMETRY")) return "analyze-nongeometry";
@@ -193,6 +194,7 @@ function modelPayload(operation, body) {
 
   if (operation === "verify") return { valid: true };
   if (operation === "error-review") return { cause: "condition", evidence: "只凭AB等于AC" };
+  if (operation === "repair-check") return { valid: true, evidence: "先用D是中点，得到BD等于CD。" };
   if (operation === "written-transfer-generation") return {
     ...generatedTask.transferTask,
     text: "在△PQR中，M为QR的中点。已知∠QMP＝∠PMR，说明怎样证明PQ＝PR。",
@@ -321,6 +323,8 @@ function modelPayload(operation, body) {
 
   if (operation === "transfer-evaluation") {
     const pass = hasMarker(text, "TRANSFER_RIGHT");
+    const studentMessage = flattenContent(body.messages.findLast(message => message.role === "user")?.content);
+    const quote = studentMessage.match(/学生回答：TRANSFER_RIGHT：([^\n]+)/u)?.[1];
     return {
       ok: true,
       valid: true,
@@ -328,6 +332,7 @@ function modelPayload(operation, body) {
         nextPrompt: pass ? "请完成最后的迁移反思。" : "请补充一条能支持结论的等量关系。"
       }),
       transfer: assessment(pass ? "pass" : "retry", pass ? "迁移题通过。" : "迁移题需要再补充依据。"),
+      ...(pass && quote ? { writtenEvidence: { source: "text", quote } } : {}),
       correct: pass,
       explanation: pass ? "由PQ＝PR、QM＝MR和公共边PM可证两三角形全等。" : "仅写结论还不足以完成迁移证明。"
     };
@@ -912,6 +917,12 @@ test("判别后确认错因，生成针对本次错步的书面迁移并隐藏�
   assert.deepEqual(suggestion.body.suggestion, { cause: "condition", causeLabel: "读漏或用错了条件", evidence: "只凭AB等于AC" });
   const before = await request(`/api/session/${id}`);
   assert.equal(before.body.session.answers.errorReview, undefined);
+  const rejected = await request(`/api/session/${id}/error-review`, {
+    method: "POST", body: JSON.stringify({ cause: "condition", originalStep, correction: "改成只根据三角形的形状判断。" })
+  });
+  assert.equal(rejected.response.status, 422);
+  assert.equal(rejected.body.code, "REPAIR_NEEDS_EVIDENCE");
+  assertStage((await request(`/api/session/${id}`)).body.session, "error_review");
   const beforeCalls = fakeRequests.length;
   const reviewed = await finishReview(id, { cause: "condition", originalStep, correction: "先用D是中点，得到BD等于CD。" });
   assert.ok(fakeRequests.slice(beforeCalls).some(call => call.operation === "written-transfer-generation" && requestText(call.body).includes("先用d是中点，得到bd等于cd")));
@@ -964,6 +975,10 @@ test("书面迁移要求作答，首次失败保留重试机会，写对依据�
   await finishReview(id);
   const choice = await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
   assert.equal(choice.body.code, "WRITTEN_TRANSFER_REQUIRED");
+  const resultOnly = await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ answer: "答案是25%。" }) });
+  assert.equal(resultOnly.response.status, 422);
+  assert.equal(resultOnly.body.code, "TRANSFER_EVIDENCE_REQUIRED");
+  assert.equal((await request(`/api/session/${id}`)).body.session.attemptCounts.transfer, 0);
 
   const wrong = await request(`/api/session/${id}/transfer`, {
     method: "POST",
@@ -981,6 +996,7 @@ test("书面迁移要求作答，首次失败保留重试机会，写对依据�
   });
   assert.equal(right.response.status, 200);
   assert.equal(responseDecision(right.body), "pass");
+  assert.equal(right.body.evaluation.writtenEvidence.quote, "QM＝MR，PM是公共边，夹角相等，由SAS全等。");
   assertStage(right.body.session, "reflection", ["reflection_pending"]);
 
   const third = await request(`/api/session/${id}/transfer`, {

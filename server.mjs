@@ -164,6 +164,7 @@ function studentBody(body = {}) {
     selectedStuckPointId: body.selectedStuckPointId,
     known: cleanText(body.known || body.knownFacts || body.givens),
     goal: cleanText(body.goal || body.proofGoal || body.target),
+    firstIdea: cleanText(body.firstIdea),
     text: cleanText(body.text || body.answer || body.reason),
     answer: cleanText(body.answer || body.text),
     reason: cleanText(body.reason || body.text),
