@@ -3,6 +3,8 @@ import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointH
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "../lib/task-schema.mjs";
 import { normalizeStageChoice, resolveStageChoice } from "../lib/stage-choice.mjs";
+import { readReviewStep } from "../lib/error-review.mjs";
+import { evaluateTransferAnswer } from "../lib/transfer-answer.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "../lib/guardrails.mjs";
 import { summarizeLearningOutcome, publicTaskReview } from "../lib/learning-outcome.mjs";
 import { summarizeSession } from "../lib/teacher-summary.mjs";
@@ -28,6 +30,7 @@ import {
   sanitizeSession,
   submitInitial,
   submitJudgment,
+  submitErrorReview,
   submitReflection,
   submitTransfer,
   unlockHint
@@ -154,6 +157,7 @@ function publicSession(session, { includeKnowledge = false } = {}) {
   const safe = sanitizeSession(session, { includeUsername: false });
   delete safe.whaleHelp;
   delete safe.adaptiveHelp;
+  delete safe.transferTask;
   safe.learningOutcome = summarizeLearningOutcome(session, { publicView: true });
   if (session.taskReview) safe.taskReview = publicTaskReview(session.taskReview);
   const references = Array.isArray(safe.knowledgeReferences) ? safe.knowledgeReferences : [];
@@ -367,15 +371,17 @@ async function handleApi(request, env, store, model, url) {
       }
     });
   }
-  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|transfer|reflection))?$/);
+  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|error-review|transfer|reflection))?$/);
   if (!match) return json(404, { error: "接口不存在。" });
   const session = await store.session(match[1]);
   if (!session) return json(404, { error: "会话不存在或已失效。" });
   let task = await store.taskById(session.taskId);
   if (!task) return json(404, { error: "学习任务不存在，请重新导入题目。" });
+  if (session.transferTask) task = { ...task, transferTask: session.transferTask };
+  const expectedUpdatedAt = session.updatedAt ?? null;
   if (request.method === "GET" && !match[2]) {
-    if (session.stage === STAGES.TRANSFER && !normalizeStageChoice(task.transferTask?.stepChoice)) {
-      task = await prepareTransfer(task, session, model, store, { resume: true });
+    if (session.stage === STAGES.TRANSFER && !session.transferTask && !normalizeStageChoice(task.transferTask?.stepChoice)) {
+      task = await restoreLegacyTransfer(task, session, model, store);
     }
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), events: await store.events(session.id) });
   }
@@ -484,20 +490,36 @@ async function handleApi(request, env, store, model, url) {
     recordKnowledgeReferences(session, evaluation, STAGES.JUDGMENT, "answer_evaluation");
     submitJudgment(session, input, evaluation);
     const storedEvaluation = session.answers.judgment.evaluation;
-    if (session.stage === STAGES.TRANSFER) {
-      if (storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
-      await prepareTransfer(task, session, model, store);
-    }
-    await store.saveSession(sanitizeSession(session));
+    if (session.stage === STAGES.ERROR_REVIEW && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
+    await store.saveSession(sanitizeSession(session), { expectedUpdatedAt });
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
+  }
+  if (match[2] === "error-review") {
+    if (body.action === "suggest") {
+      assertStage(session, STAGES.ERROR_REVIEW);
+      const originalStep = readReviewStep(body.originalStep);
+      if (!originalStep) return json(400, { error: "请先写出你原来的一步。", code: "MISSING_REVIEW_STEP" });
+      const suggestion = await model.suggestErrorCause({ task, originalStep });
+      return json(200, { suggestion });
+    }
+    if (session.stage === STAGES.TRANSFER && session.answers.errorReview && session.transferTask) {
+      return json(200, { session: publicSession(session), task: await publicTask(task, session, store) });
+    }
+    submitErrorReview(session, body);
+    const generated = await model.generateTransferTask({ task, session });
+    session.transferTask = generated.transferTask;
+    recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
+    await store.saveSession(sanitizeSession(session), { expectedUpdatedAt });
+    return json(200, { session: publicSession(session), task: await publicTask(task, session, store) });
   }
   if (match[2] === "transfer") {
     assertStage(session, STAGES.TRANSFER);
-    const selected = resolveStageChoice(task.transferTask?.stepChoice, body.stepOptionId);
-    submitTransfer(session, { answer: selected.text }, selected.evaluation);
+    const { input, evaluation } = await evaluateTransferAnswer({ task, session, body, model });
+    recordKnowledgeReferences(session, evaluation, STAGES.TRANSFER, "answer_evaluation");
+    submitTransfer(session, input, evaluation);
     const storedEvaluation = session.answers.transfer.evaluation;
     if (session.stage === STAGES.REFLECTION && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.transferTask.referenceProof || task.transferTask.answerOutline);
-    await store.saveSession(sanitizeSession(session));
+    await store.saveSession(sanitizeSession(session), { expectedUpdatedAt });
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
   }
   if (match[2] === "reflection") {
@@ -510,7 +532,7 @@ async function handleApi(request, env, store, model, url) {
     }
     submitReflection(session, body);
     const summary = {
-      title: "本轮五步学习已完成",
+      title: "本轮流程已完成",
       message: "已保存本次学习记录。完成流程不等同于独立掌握。",
       selfWork: body.selfWork || "",
       aiHelp: body.aiHelp || "",
@@ -549,17 +571,10 @@ async function prepareJudgment(task, session, model, store) {
   return generated.judgmentCard;
 }
 
-async function prepareTransfer(task, session, model, store, { resume = false } = {}) {
+async function restoreLegacyTransfer(task, session, model, store) {
   const generated = await model.generateTransferTask({ task, session });
-  if (resume) {
-    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(task.updatedAt) || 0) + 1)).toISOString();
-    return store.saveTask({ ...task, transferTask: generated.transferTask, updatedAt }, { expectedUpdatedAt: task.updatedAt ?? null });
-  }
-  recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
-  task.transferTask = generated.transferTask;
-  task.updatedAt = new Date().toISOString();
-  await store.saveTask(task);
-  return generated.transferTask;
+  const updatedAt = new Date(Math.max(Date.now(), (Date.parse(task.updatedAt) || 0) + 1)).toISOString();
+  return store.saveTask({ ...task, transferTask: generated.transferTask, updatedAt }, { expectedUpdatedAt: task.updatedAt ?? null });
 }
 
 function appendExplanation(evaluation, explanation) {

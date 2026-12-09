@@ -2,6 +2,7 @@ const STAGE_LABELS = Object.freeze({
   initial_thinking: "先思",
   help: "求助",
   judgment: "判别",
+  error_review: "找错因",
   transfer: "迁移",
   reflection: "反思",
   completed: "已完成"
@@ -66,6 +67,7 @@ function stageKey(value) {
   if (/help|hint|求助/u.test(raw)) return "help";
   if (/initial|先思/u.test(raw)) return "initial_thinking";
   if (/judgment|判别/u.test(raw)) return "judgment";
+  if (/error_review|错因/u.test(raw)) return "error_review";
   if (/transfer|迁移/u.test(raw)) return "transfer";
   if (/reflection|反思/u.test(raw)) return "reflection";
   if (/completed|complete|已完成/u.test(raw)) return "completed";
@@ -291,7 +293,7 @@ function learningOutcome(summary) {
 function learningOutcomeMarkup(summary) {
   const outcome = learningOutcome(summary);
   const stagesMarkup = outcome.stages.length
-    ? `<div class="teacher-status-list"><div><span>五阶段核验</span><strong>过程证据</strong></div>${outcome.stages.map(stage => `<div><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.statusLabel)}${stage.reason ? `<small>${escapeHtml(stage.reason)}</small>` : ""}</strong></div>`).join("")}</div>`
+    ? `<div class="teacher-status-list"><div><span>各阶段记录</span><strong>过程证据</strong></div>${outcome.stages.map(stage => `<div><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.statusLabel)}${stage.reason ? `<small>${escapeHtml(stage.reason)}</small>` : ""}</strong></div>`).join("")}</div>`
     : "";
   return `<section class="teacher-evidence teacher-outcome is-${outcome.tone}"><h4>学习结果标记（不等同掌握）</h4><p><strong>${escapeHtml(outcome.label)}</strong></p>${outcome.reason ? `<p>${escapeHtml(outcome.reason)}</p>` : ""}${stagesMarkup}</section>`;
 }
@@ -391,7 +393,8 @@ function cardMarkup(summary, index) {
       ${learningOutcomeMarkup(summary)}
       <section class="teacher-evidence"><h4>帮助状态</h4>${helpStatusMarkup(summary.helpStatus)}</section>
       <section class="teacher-evidence"><h4>判别理由</h4>${stageAnswerMarkup(summary.judgment, { label: "判别时学生理由" })}</section>
-      <section class="teacher-evidence"><h4>迁移作答</h4>${stageAnswerMarkup(summary.transfer, { label: "学生的迁移作答" })}</section>
+      ${summary.errorReview ? `<section class="teacher-evidence"><h4>找错因并改正</h4>${focusNoteMarkup("学生确认", summary.errorReview.causeLabel)}${focusNoteMarkup("原来的一步", summary.errorReview.originalStep)}${focusNoteMarkup("学生写的修正", summary.errorReview.correction)}</section>` : ""}
+      <section class="teacher-evidence"><h4>迁移作答</h4>${focusNoteMarkup("本次迁移题", summary.transferQuestion)}${stageAnswerMarkup(summary.transfer, { label: "学生的迁移作答" })}</section>
       <section class="teacher-evidence"><h4>反思记录</h4>${reflectionMarkup(summary.reflection)}</section>
       ${referenceMarkup}
     </div></details>

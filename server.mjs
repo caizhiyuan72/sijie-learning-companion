@@ -20,6 +20,8 @@ import { FileStore } from "./lib/store.mjs";
 import { DeepSeekClient } from "./lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "./lib/task-schema.mjs";
 import { resolveStageChoice } from "./lib/stage-choice.mjs";
+import { readReviewStep } from "./lib/error-review.mjs";
+import { evaluateTransferAnswer } from "./lib/transfer-answer.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "./lib/guardrails.mjs";
 import {
   STAGES,
@@ -35,6 +37,7 @@ import {
   sanitizeSession,
   submitInitial,
   submitJudgment,
+  submitErrorReview,
   submitReflection,
   submitTransfer,
   unlockHint
@@ -174,6 +177,7 @@ function publicSession(session, { includeKnowledge = false } = {}) {
   const safe = sanitizeSession(session, { includeUsername: false });
   delete safe.whaleHelp;
   delete safe.adaptiveHelp;
+  delete safe.transferTask;
   safe.learningOutcome = summarizeLearningOutcome(session, { publicView: true });
   if (session.taskReview) safe.taskReview = publicTaskReview(session.taskReview);
   const references = Array.isArray(safe.knowledgeReferences) ? safe.knowledgeReferences : [];
@@ -266,8 +270,8 @@ async function requireTask(session) {
   return task;
 }
 
-async function saveSession(session) {
-  await store.saveSession(sanitizeSession(session));
+async function saveSession(session, options) {
+  await store.saveSession(sanitizeSession(session), options);
 }
 
 async function record(session, type, data = {}) {
@@ -335,15 +339,6 @@ async function prepareJudgment(task, session) {
   task.updatedAt = new Date().toISOString();
   await store.saveTask(task);
   return generated.judgmentCard;
-}
-
-async function prepareTransfer(task, session) {
-  const generated = await model.generateTransferTask({ task, session });
-  recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
-  task.transferTask = generated.transferTask;
-  task.updatedAt = new Date().toISOString();
-  await store.saveTask(task);
-  return generated.transferTask;
 }
 
 function appendExplanation(evaluation, explanation) {
@@ -564,10 +559,12 @@ async function handleApi(req, res, url) {
     });
   }
 
-  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|transfer|reflection))?$/);
+  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|error-review|transfer|reflection))?$/);
   if (match) {
     const session = await requireSession(match[1]);
-    const task = await requireTask(session);
+    const storedTask = await requireTask(session);
+    const task = session.transferTask ? { ...storedTask, transferTask: session.transferTask } : storedTask;
+    const expectedUpdatedAt = session.updatedAt ?? null;
     if (req.method === "GET" && !match[2]) {
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), events: await store.events(session.id) });
     }
@@ -712,20 +709,35 @@ async function handleApi(req, res, url) {
       recordKnowledgeReferences(session, evaluation, STAGES.JUDGMENT, "answer_evaluation");
       submitJudgment(session, input, evaluation);
       const storedEvaluation = session.answers.judgment.evaluation;
-      if (session.stage === STAGES.TRANSFER) {
-        if (storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
-        await prepareTransfer(task, session);
-      }
-      await saveSession(session);
+      if (session.stage === STAGES.ERROR_REVIEW && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
+      await saveSession(session, { expectedUpdatedAt });
       await record(session, "judgment_evaluated", { decision: storedEvaluation.decision, attempt: session.attemptCounts.judgment });
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
     }
 
+    if (match[2] === "error-review") {
+      if (body.action === "suggest") {
+        assertStage(session, STAGES.ERROR_REVIEW);
+        const originalStep = readReviewStep(body.originalStep);
+        if (!originalStep) return send(res, 400, { error: "请先写出你原来的一步。", code: "MISSING_REVIEW_STEP" });
+        const suggestion = await model.suggestErrorCause({ task, originalStep }).catch(error => { throw markModelError(error, "error_review", req); });
+        return send(res, 200, { suggestion });
+      }
+      if (session.stage === STAGES.TRANSFER && session.answers.errorReview && session.transferTask) {
+        return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store) });
+      }
+      submitErrorReview(session, body);
+      const generated = await model.generateTransferTask({ task, session }).catch(error => { throw markModelError(error, "transfer_generation", req); });
+      session.transferTask = generated.transferTask;
+      recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
+      await saveSession(session, { expectedUpdatedAt });
+      await record(session, "error_review_recorded", { cause: session.answers.errorReview.cause });
+      return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store) });
+    }
+
     if (match[2] === "transfer") {
       assertStage(session, STAGES.TRANSFER);
-      const selected = task.transferTask?.stepChoice || body.stepOptionId !== undefined ? resolveStageChoice(task.transferTask?.stepChoice, body.stepOptionId) : null;
-      const input = selected ? { answer: selected.text } : body;
-      const evaluation = selected?.evaluation || await model.evaluateAnswer({ task, session, stage: STAGES.TRANSFER, kind: "transfer", answer: body })
+      const { input, evaluation } = await evaluateTransferAnswer({ task, session, body, model })
         .catch(error => { throw markModelError(error, "answer_evaluation", req); });
       recordKnowledgeReferences(session, evaluation, STAGES.TRANSFER, "answer_evaluation");
       submitTransfer(session, input, evaluation);
@@ -733,7 +745,7 @@ async function handleApi(req, res, url) {
       if (session.stage === STAGES.REFLECTION && storedEvaluation.decision === "assisted") {
         appendExplanation(storedEvaluation, task.transferTask.referenceProof || task.transferTask.answerOutline);
       }
-      await saveSession(session);
+      await saveSession(session, { expectedUpdatedAt });
       await record(session, "transfer_evaluated", { decision: storedEvaluation.decision, attempt: session.attemptCounts.transfer });
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
     }

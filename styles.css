@@ -81,7 +81,9 @@ h4 { font-size: 17px; }
 .workspace { width: 100%; max-width: 960px; margin: 0 auto; padding: clamp(28px, 4vw, 60px); }
 .workspace-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .workspace-head h2 { margin-top: 8px; }
-.stepper { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; list-style: none; margin: 32px 0; padding: 0; }
+.stepper { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; list-style: none; margin: 32px 0; padding: 0; }
+.stepper.is-legacy { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.stepper li[hidden] { display: none; }
 .stepper li { position: relative; display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto; column-gap: 10px; color: #748a87; }
 .stepper li::after { content: ""; position: absolute; top: 17px; left: 45px; right: 8px; height: 2px; background: var(--line); }
 .stepper li:last-child::after { display: none; }

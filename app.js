@@ -140,7 +140,7 @@ function showRequestError(form, step, error, retry) {
   wrapper.dataset.requestError = "true";
   const requestId = error?.requestId || "未提供";
   const retryable = error?.retryable === true;
-  const stepLabels = { processing: "处理图片", upload: "上传图片", recognition: "题目识别", verification: "结果核验", task_generation: "学习任务生成", hint_generation: "生成提示", answer_evaluation: "作答判定", judgment_generation: "准备判别建议", transfer_generation: "准备迁移题", connection: "连接AI服务", server: "服务处理" };
+  const stepLabels = { processing: "处理图片", upload: "上传图片", recognition: "题目识别", verification: "结果核验", task_generation: "学习任务生成", hint_generation: "生成提示", answer_evaluation: "作答判定", judgment_generation: "准备判别建议", error_review: "分析错因", transfer_generation: "准备迁移题", connection: "连接AI服务", server: "服务处理" };
   const actualStep = stepLabels[error?.step] || step;
   const elapsed = Number.isFinite(Number(error?.elapsedMs)) ? ` · 用时：${escapeHtml(error.elapsedMs)}ms` : "";
   const nextStep = error?.code === "MODEL_INSUFFICIENT_BALANCE"
@@ -746,6 +746,29 @@ function judgmentTemplate() {
   </section>`;
 }
 
+function errorReviewTemplate() {
+  const draft = state.formDrafts.errorReview || {};
+  const answers = state.session?.answers || {};
+  const earlierStep = asText(answers.helpExit?.reason === "self_declared" ? "" : answers.helpExit?.text)
+    || asText(answers.hint3?.student?.text || answers.hint2?.student?.text || answers.hint1?.student?.text || answers.initial?.text);
+  const suggestion = draft.suggestedStep === draft.originalStep ? draft.suggestion : null;
+  const causes = state.task?.errorReviewCauses || [];
+  return `<section class="stage-card">
+    <div class="stage-number">阶段四 · 找错因</div>
+    <h3>回看刚才的一步，再试一次</h3>
+    ${evaluationCard()}
+    ${earlierStep ? `<details class="reflection-review"><summary>回看你写过的内容</summary><div class="reflection-review-item student"><p>${escapeHtml(earlierStep)}</p></div></details>` : ""}
+    <form id="errorReviewForm" class="field-stack" novalidate>
+      <label for="reviewOriginalStep">我原来的一步<textarea id="reviewOriginalStep" name="originalStep" maxlength="600" placeholder="写一个算式或一句理由">${escapeHtml(draft.originalStep || "")}</textarea></label>
+      <div class="form-actions"><button id="suggestErrorCause" class="secondary" type="button">请 AI 帮我判断错因</button></div>
+      ${suggestion ? `<div id="reviewSuggestion" class="feedback-box" role="status"><strong>AI 建议，等你确认</strong><p>${escapeHtml(suggestion.causeLabel)}${suggestion.evidence ? ` · 依据「${escapeHtml(suggestion.evidence)}」` : "。可以补写你用的条件或中间算式。"}</p></div>` : ""}
+      <label for="reviewCause">我确认的错因<select id="reviewCause" name="cause"><option value="">请选择</option>${causes.map(item => `<option value="${escapeHtml(item.id)}"${draft.cause === item.id ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select></label>
+      <label for="reviewCorrection">我改正后的一步<textarea id="reviewCorrection" name="correction" maxlength="600" placeholder="说不准或没发现错误时可以留空">${escapeHtml(draft.correction || "")}</textarea></label>
+      <div class="form-actions"><button class="primary" type="submit">确认，开始迁移</button></div>
+    </form>
+  </section>`;
+}
+
 function safeDiagramSpec(value) {
   const source = value && typeof value === "object" ? value : {};
   const width = Number.isFinite(Number(source.width)) ? Math.max(120, Math.min(1600, Number(source.width))) : 1000;
@@ -843,15 +866,16 @@ function transferTemplate() {
   const transfer = transferTask();
   const focusPrompt = asText(transfer.focusPrompt);
   const options = transfer.stepOptions || [];
+  const written = transfer.responseMode === "written";
   return `<section class="stage-card">
-    <div class="stage-number">阶段四 · 迁移</div>
-    <h3>换一道题，选出关键一步</h3>
+    <div class="stage-number">${written ? "阶段五" : "阶段四"} · 迁移</div>
+    <h3>${written ? "换一道题，自己写出关键一步" : "换一道题，选出关键一步"}</h3>
     ${evaluationCard()}
     <div class="transfer-task"><span>迁移题</span><p>${escapeHtml(asText(transfer.text || transfer.problemText, "迁移题正在准备。"))}</p></div>
     <div class="diagram-render" id="transferDiagram" hidden></div>
     <form id="transferForm" class="field-stack" novalidate>
-      ${options.length ? stageChoiceMarkup("stepOptionId", focusPrompt, options) : ""}
-      <div class="form-actions">${options.length ? `<button class="primary" type="submit">提交迁移作答</button>` : `<button class="primary" id="reloadTransfer" type="button">重新加载选项</button>`}</div>
+      ${written ? answerComposer("transfer", "answer", focusPrompt || "写出一个关键算式或理由") : options.length ? stageChoiceMarkup("stepOptionId", focusPrompt, options) : ""}
+      <div class="form-actions">${written || options.length ? `<button class="primary" type="submit">提交迁移作答</button>` : `<button class="primary" id="reloadTransfer" type="button">重新加载题目</button>`}</div>
     </form>
   </section>`;
 }
@@ -864,6 +888,7 @@ function reflectionReviewMarkup() {
   const transfer = session.answers?.transfer || {};
   const transferText = asText(transfer.text || transfer.answer || transfer.student?.text);
   const transferFeedback = asText(transfer.evaluation?.feedback || transfer.feedback || state.evaluation?.feedback);
+  const correction = asText(session.answers?.errorReview?.correction);
   const items = [];
   if (initialText) items.push(`<div class="reflection-review-item student"><span>你在先思写过</span><p>${escapeHtml(initialText)}</p></div>`);
   else if (initial.image || initial.imageData) items.push(`<div class="reflection-review-item student"><span>你在先思提交过</span><p>一张手写整理图（原图不会在这里重复展示）。</p></div>`);
@@ -871,6 +896,7 @@ function reflectionReviewMarkup() {
     if (item.student) items.push(`<div class="reflection-review-item student"><span>你在求助阶段写过</span><p>${escapeHtml(item.student)}</p></div>`);
     if (item.reply) items.push(`<div class="reflection-review-item ai"><span>思阶在求助阶段回应</span><p>${escapeHtml(item.reply)}</p></div>`);
   });
+  if (correction) items.push(`<div class="reflection-review-item student"><span>你写下的修正</span><p>${escapeHtml(correction)}</p></div>`);
   if (transferText) items.push(`<div class="reflection-review-item student"><span>你在迁移题写过</span><p>${escapeHtml(transferText)}</p></div>`);
   if (transferFeedback) items.push(`<div class="reflection-review-item ai"><span>思阶对迁移题的反馈</span><p>${escapeHtml(transferFeedback)}</p></div>`);
   if (!items.length) return "";
@@ -879,14 +905,14 @@ function reflectionReviewMarkup() {
 
 function reflectionTemplate() {
   return `<section class="stage-card">
-    <div class="stage-number">阶段五 · 反思</div>
+    <div class="stage-number">${state.session?.answers?.errorReview ? "阶段六" : "阶段五"} · 反思</div>
     <h3>把帮助还原成自己的方法</h3>
     ${evaluationCard()}
     ${reflectionReviewMarkup()}
     <form id="reflectionForm" class="field-stack" novalidate>
       <label for="selfWork">我自己完成的部分<textarea id="selfWork" name="selfWork"></textarea></label>
       <label for="aiHelp">AI 帮助我的部分<textarea id="aiHelp" name="aiHelp"></textarea></label>
-      <label for="nextTime">下次无 AI 时，我会如何完成类似任务？<textarea id="nextTime" name="nextTime"></textarea></label>
+      <label for="nextTime">${state.session?.answers?.errorReview ? "下次我会先做哪一步，再请 AI 检查什么？" : "下次无 AI 时，我会如何完成类似任务？"}<textarea id="nextTime" name="nextTime"></textarea></label>
       ${imageAnswerComposer("reflection", "手写反思（可选）")}
       <div class="form-actions"><button class="primary" type="submit">完成学习</button></div>
     </form>
@@ -908,6 +934,7 @@ function summaryMarkup(summary) {
 const OUTCOME_STATUS_LABELS = Object.freeze({
   independent: "独立通过",
   recognized: "点选正确",
+  recorded: "已记录",
   assisted: "辅助继续",
   pending: "尚未验证",
   review_required: "需老师复核"
@@ -918,6 +945,7 @@ const OUTCOME_STAGE_LABELS = Object.freeze({
   initial_thinking: "先思",
   help: "求助",
   judgment: "判别",
+  error_review: "找错因",
   transfer: "迁移",
   reflection: "反思"
 });
@@ -996,14 +1024,21 @@ function canonicalStage(stage) {
 }
 
 function stageIndex(stage) {
-  return ({ initial_thinking: 0, help: 1, judgment: 2, transfer: 3, reflection: 4, completed: 5 })[canonicalStage(stage)] ?? 0;
+  return ({ initial_thinking: 0, help: 1, judgment: 2, error_review: 3, transfer: 4, reflection: 5, completed: 6 })[canonicalStage(stage)] ?? 0;
 }
 
 function updateStepper() {
   const stage = state.session ? canonicalStage(state.session.stage) : "initial_thinking";
   const current = stageIndex(stage);
+  const legacy = current >= 4 && !state.session?.answers?.errorReview;
+  $("#stepper")?.classList.toggle("is-legacy", legacy);
   $$("#stepper li").forEach((item, index) => {
-    item.classList.toggle("is-current", index === Math.min(current, 4) && stage !== "completed");
+    item.hidden = legacy && item.dataset.step === "error_review";
+    item.querySelector("span").textContent = index + 1 - Number(legacy && index > 3);
+    const active = index === current && stage !== "completed";
+    item.classList.toggle("is-current", active);
+    if (active) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
     item.classList.toggle("is-done", index < current || stage === "completed");
   });
 }
@@ -1159,7 +1194,7 @@ function bindMobileFlow() {
 function renderStudent() {
   updateStepper();
   const stage = canonicalStage(state.session?.stage);
-  const titles = { initial_thinking: "先思：整理题目骨架", help: "求助：让卡点变小", judgment: "判别：核验AI建议", transfer: "迁移：换题试一步", reflection: "反思：把方法带走", completed: "完成：看见自己的推理" };
+  const titles = { initial_thinking: "先思：整理题目骨架", help: "求助：让卡点变小", judgment: "判别：核验AI建议", error_review: "找错因并改正", transfer: "迁移：换题试一步", reflection: "反思：把方法带走", completed: "完成：看见自己的推理" };
   $("#stageTitle").textContent = titles[stage] || "先从一道题开始";
   const shell = $("#studentShell");
   shell?.classList.toggle("has-session", Boolean(state.session));
@@ -1169,6 +1204,7 @@ function renderStudent() {
   else if (stage === "initial_thinking") html = initialTemplate();
   else if (stage === "help") html = helpTemplate();
   else if (stage === "judgment") html = judgmentTemplate();
+  else if (stage === "error_review") html = errorReviewTemplate();
   else if (stage === "transfer") html = transferTemplate();
   else if (stage === "reflection") html = reflectionTemplate();
   else if (stage === "completed") html = completedTemplate();
@@ -1477,6 +1513,14 @@ function hasAnswer(answer) {
   return Boolean(answer.text || answer.imageData);
 }
 
+function errorReviewAnswer(form) {
+  return {
+    originalStep: form.elements.originalStep.value.trim(),
+    cause: form.elements.cause.value,
+    correction: form.elements.correction.value.trim()
+  };
+}
+
 function bindForms() {
   bindAiConfigForm();
   bindProblemForm();
@@ -1675,19 +1719,61 @@ function bindForms() {
     setBusy(form, true, "正在核验判断…");
     try {
       const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/judgment`, { method: "POST", body: JSON.stringify(payload) });
-      acceptResponse(result); clearAnswerImageIfAdvanced("judgment", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "judgment" ? "已记录判断，再看看AI反馈。" : "判断已记录，进入迁移题。 ");
+      acceptResponse(result); clearAnswerImageIfAdvanced("judgment", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "judgment" ? "已记录判断，再看看AI反馈。" : "判断已记录，回看需要改正的一步。");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "判别核验", error, () => form.requestSubmit()); }
+  });
+  $("#reviewOriginalStep")?.addEventListener("input", () => $("#reviewSuggestion")?.remove());
+  $("#suggestErrorCause")?.addEventListener("click", async event => {
+    const button = event.currentTarget;
+    const form = button.form;
+    if (form.dataset.busy === "true") return;
+    const { originalStep } = errorReviewAnswer(form);
+    if (!originalStep) return toast("请先写出你原来的一步。", true);
+    setBusy(form, true, "正在分析错因…");
+    try {
+      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/error-review`, { method: "POST", body: JSON.stringify({ action: "suggest", originalStep }) });
+      rememberFormDraft("errorReview", { ...errorReviewAnswer(form), suggestedStep: originalStep, suggestion: result.suggestion });
+      renderStudent();
+    } catch (error) {
+      setBusy(form, false);
+      showRequestError(form, "错因分析", error, () => button.click());
+    }
+  });
+  $("#errorReviewForm")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (form.dataset.busy === "true") return;
+    const answer = errorReviewAnswer(form);
+    if (!answer.cause) return toast("请选择错因，或选择暂时说不准。", true);
+    if (!["unsure", "no_error"].includes(answer.cause) && (!answer.originalStep || !answer.correction)) return toast("请写出原来的一步和改正后的一步。", true);
+    rememberFormDraft("errorReview", answer);
+    setBusy(form, true, "正在准备迁移题…");
+    try {
+      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/error-review`, { method: "POST", body: JSON.stringify(answer) });
+      acceptResponse(result);
+      delete state.formDrafts.errorReview;
+      renderStudent();
+      toast("已记录你的复盘，请独立完成迁移题。");
+    } catch (error) {
+      setBusy(form, false);
+      showRequestError(form, "准备迁移题", error, () => form.requestSubmit());
+    }
   });
   $("#transferForm")?.addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const beforeStage = canonicalStage(state.session?.stage);
+    if (state.imageBusy || form.dataset.busy === "true") return toast("请求正在处理中，请稍候。", true);
+    const written = transferTask().responseMode === "written";
     const stepOption = form.elements.stepOptionId?.value;
-    if (!stepOption) return toast("请选择一个选项。", true);
-    rememberFormDraft("transfer", { stepOptionId: stepOption });
+    const answer = formAnswer(form, "transfer", "answer");
+    if (written && !hasAnswer(answer)) return toast("请写出关键算式或理由，或上传你的手写步骤。", true);
+    if (!written && !stepOption) return toast("请选择一个选项。", true);
+    rememberFormDraft("transfer", { text: answer.text, stepOptionId: stepOption });
+    const payload = written ? { answer: answer.text, imageData: answer.imageData } : { stepOptionId: stepOption };
     setBusy(form, true, "正在核验这一步…");
     try {
-      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: stepOption }) });
+      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/transfer`, { method: "POST", body: JSON.stringify(payload) });
       acceptResponse(result); clearAnswerImageIfAdvanced("transfer", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "transfer" ? "已记录，再看看反馈。" : "关键一步已记录，请完成反思。 ");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "迁移核验", error, () => form.requestSubmit()); }
   });
@@ -1701,7 +1787,7 @@ function bindForms() {
     } catch (error) {
       button.disabled = false;
       toast(error.message, true);
-      showRequestError(button.form, "加载迁移选项", error, () => button.click());
+      showRequestError(button.form, "加载迁移题", error, () => button.click());
     }
   });
   $("#reflectionForm")?.addEventListener("submit", async event => {
@@ -1718,7 +1804,7 @@ function bindForms() {
     setBusy(form, true, "正在整理学习摘要…");
     try {
       const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/reflection`, { method: "POST", body: JSON.stringify({ selfWork, aiHelp, nextTime, text: answer.text, imageData: answer.imageData }) });
-      acceptResponse(result); clearAnswerImageIfAdvanced("reflection", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "completed" ? "五步学习已完成。" : "请根据反馈补充反思，当前作答仍保留。");
+      acceptResponse(result); clearAnswerImageIfAdvanced("reflection", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "completed" ? "本轮学习已完成。" : "请根据反馈补充反思，当前作答仍保留。");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "反思整理", error, () => form.requestSubmit()); }
   });
   $("#newSession")?.addEventListener("click", () => {

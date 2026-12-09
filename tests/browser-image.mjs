@@ -118,8 +118,9 @@ const task = {
   judgmentCard: { statement: "把两边同时除以2可以得到x。", correctVerdict: "合理", reason: "等式两边同时进行同一运算。" }
 };
 
-async function installApiMocks(page, { judgmentRetry = false } = {}) {
+async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = false } = {}) {
   const calls = [];
+  let reviewAttempts = 0;
   await page.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -143,10 +144,22 @@ async function installApiMocks(page, { judgmentRetry = false } = {}) {
     }
     if (url.pathname.endsWith("/judgment")) {
       return json(route, {
-        session: { id: "session-ui-qa", stage: judgmentRetry ? "judgment" : "transfer", answers: {}, completedHints: [] },
-        task: { ...task, transferTask: { text: "3x=6，求x", knowledgePoint: "等式" } },
+        session: { id: "session-ui-qa", stage: judgmentRetry ? "judgment" : writtenTransfer ? "error_review" : "transfer", answers: {}, completedHints: [] },
+        task: { ...task, errorReviewCauses: [{ id: "reasoning", label: "推理漏了一步" }] },
         evaluation: { decision: judgmentRetry ? "retry" : "pass", feedback: judgmentRetry ? "请再核对等式两边的同一运算。" : "判断已记录。", nextPrompt: "写出同一运算。" }
       });
+    }
+    if (writtenTransfer && url.pathname.endsWith("/error-review")) {
+      const body = request.postDataJSON();
+      if (body.action === "suggest") return json(route, { suggestion: { cause: "reasoning", causeLabel: "推理漏了一步", evidence: "只处理了左边" } });
+      if (++reviewAttempts === 1) return json(route, { error: "生成暂时失败", retryable: true }, 502);
+      return json(route, {
+        session: { id: "session-ui-qa", stage: "transfer", answers: { errorReview: body }, completedHints: [] },
+        task: { ...task, transferTask: { text: "3(x＋2)＝18。", focusPrompt: "写出消去括号外系数的关键一步。", responseMode: "written" } }
+      });
+    }
+    if (writtenTransfer && url.pathname.endsWith("/transfer")) {
+      return json(route, { session: { id: "session-ui-qa", stage: "reflection", answers: { errorReview: { cause: "reasoning" } }, completedHints: [] }, task });
     }
     return json(route, { error: "未配置的UI测试接口", code: "TEST_ROUTE_MISSING", retryable: false }, 404);
   });
@@ -266,6 +279,46 @@ async function main() {
       assert.equal(await page.locator("#judgment-answer-text").inputValue(), "这一步需要再核对", "retry后应保留学生文字");
       assert.equal(await page.locator("#judgment-answer-preview").getAttribute("hidden"), null, "retry后应保留学生图片");
       console.log("✓ clearer_input/retry保留图文与判断");
+      await page.close();
+    }
+
+    {
+      const page = await newPage(browser);
+      const calls = await installApiMocks(page, { writtenTransfer: true });
+      await page.selectOption("#problemGrade", "八年级");
+      await page.fill("#problemTextInput", "2x=4");
+      await page.click("#problemForm button[type=submit]");
+      await page.fill("#studentUsername", "错因验收");
+      await page.click("#draftForm button[type=submit]");
+      await page.fill("#initialKnown", "2x=4");
+      await page.click("#initialForm button[type=submit]");
+      await page.locator("#judgmentForm input[value=合理]").check({ force: true });
+      await page.fill("#judgment-answer-text", "等式两边同时除以2。");
+      await page.click("#judgmentForm button[type=submit]");
+      await page.fill("#reviewOriginalStep", "只处理了左边，没有处理右边。");
+      await page.click("#suggestErrorCause");
+      await page.waitForSelector("#reviewSuggestion");
+      assert.equal(await page.locator("#reviewCause").inputValue(), "", "AI 建议不代替学生确认");
+      assert.match(await page.locator("#reviewSuggestion").innerText(), /只处理了左边/u);
+      assert.equal(await page.locator('#stepper li.is-current').getAttribute('data-step'), "error_review");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      await page.selectOption("#reviewCause", "reasoning");
+      await page.fill("#reviewCorrection", "等式两边一起除以2。");
+      await page.click("#errorReviewForm button[type=submit]");
+      await page.waitForSelector("#errorReviewForm .request-error");
+      assert.equal(await page.locator("#reviewCorrection").inputValue(), "等式两边一起除以2。");
+      await page.click("#errorReviewForm .retry-button");
+      await page.waitForSelector("#transfer-answer-text");
+      assert.equal(await page.locator('#transferForm input[name="stepOptionId"]').count(), 0);
+      await page.fill("#transfer-answer-text", "两边除以3，得x＋2＝6。");
+      await page.setInputFiles("#transfer-answer-gallery", { name: "transfer.png", mimeType: "image/png", buffer: blue });
+      await waitProcessed(page, "#transfer-answer-status");
+      await page.click("#transferForm button[type=submit]");
+      await page.waitForSelector("#reflectionForm");
+      const submitted = calls.find(call => call.path.endsWith("/transfer"));
+      assert.equal(submitted.body.answer, "两边除以3，得x＋2＝6。");
+      assert.match(submitted.body.imageData, /^data:image\//u);
+      console.log("✓ 手机错因确认、生成失败后重试及书面迁移图文作答");
       await page.close();
     }
 

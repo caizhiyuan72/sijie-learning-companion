@@ -349,10 +349,20 @@ export class D1Store {
     return rowPayload(row);
   }
 
-  async saveSession(session) {
+  async saveSession(session, { expectedUpdatedAt } = {}) {
     const value = session || {};
     const id = String(value.id || "");
     if (!id) throw new TypeError("会话缺少 id。");
+    if (expectedUpdatedAt !== undefined) {
+      const result = await this._run(
+        "UPDATE sessions SET updated_at = ?, payload = ? WHERE id = ? AND json_extract(payload, '$.updatedAt') IS ?",
+        timestamp(value.updatedAt), json(value), id, expectedUpdatedAt
+      );
+      if (result?.meta?.changes === 0) {
+        throw Object.assign(new Error("会话已更新，请重新读取后再试。"), { status: 409, code: "SESSION_UPDATED", retryable: true });
+      }
+      return value;
+    }
     await this._run(
       "INSERT INTO sessions (id, task_id, updated_at, payload) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET task_id = excluded.task_id, updated_at = excluded.updated_at, payload = excluded.payload",
       id,

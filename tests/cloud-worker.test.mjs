@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sampleTask } from "../lib/sample-task.mjs";
 import { createWorker } from "../cloud/worker.mjs";
+import { createSession, STAGES } from "../lib/state-machine.mjs";
 
 class MemoryStore {
   constructor(state) { this.state = state; }
@@ -11,8 +12,15 @@ class MemoryStore {
   tasks() { return [...this.state.tasks.values()]; }
   taskById(id) { return this.state.tasks.get(id) || null; }
   saveTask(value) { this.state.tasks.set(value.id, structuredClone(value)); return value; }
-  saveSession(value) { this.state.sessions.set(value.id, structuredClone(value)); return value; }
-  session(id) { return this.state.sessions.get(id) || null; }
+  saveSession(value, { expectedUpdatedAt } = {}) {
+    const previous = this.state.sessions.get(value.id);
+    if (expectedUpdatedAt !== undefined && (!previous || (previous.updatedAt ?? null) !== expectedUpdatedAt)) {
+      throw Object.assign(new Error("会话已更新"), { status: 409, code: "SESSION_UPDATED" });
+    }
+    this.state.sessions.set(value.id, structuredClone(value));
+    return value;
+  }
+  session(id) { return structuredClone(this.state.sessions.get(id) || null); }
   sessions() { return [...this.state.sessions.values()]; }
   event(value) { const result = { id: `event-${this.state.events.length + 1}`, at: new Date().toISOString(), ...value }; this.state.events.push(result); return result; }
   events(sessionId = "") { return this.state.events.filter(item => !sessionId || item.sessionId === sessionId); }
@@ -51,7 +59,13 @@ class FakeModel {
   evaluateAnswer() { return { decision: "pass", feedback: "已完成当前步骤。", matchedIdeas: ["关键关系"], coreIssue: "", nextPrompt: "", confidence: 0.95 }; }
   generateHint() { return { action: "hint", message: "请指出一条关键关系。", blocked: false, verified: true }; }
   generateJudgmentCard() { return { judgmentCard: structuredClone(sampleTask.judgmentCard), mode: "test", verified: true }; }
-  generateTransferTask() { return { transferTask: { ...structuredClone(sampleTask.transferTask), focusPrompt: "应选哪组关系证明两个三角形全等？", stepChoice: { options: ["三组对应边相等", "只知道公共边", "只知道一组对应角相等"], correctIndex: 0 } }, mode: "test", verified: true }; }
+  generateTransferTask({ session } = {}) {
+    const base = structuredClone(sampleTask.transferTask);
+    const transferTask = session?.answers?.errorReview
+      ? { ...base, responseMode: "written", focusPrompt: "写出一条关键条件和理由。", stepChoice: undefined }
+      : { ...base, focusPrompt: "应选哪组关系证明两个三角形全等？", stepChoice: { options: ["三组对应边相等", "只知道公共边", "只知道一组对应角相等"], correctIndex: 0 } };
+    return { transferTask, mode: "test", verified: true };
+  }
   revalidateProblem({ analysis }) { return { ...analysis, analysis: { ...analysis, needsClarification: false, clarification: "" }, needsClarification: false, clarification: "", verified: true }; }
 }
 
@@ -103,7 +117,14 @@ test("Cloud Worker serves teacher HTML aliases through the ASSETS canonical rout
 });
 
 test("Cloud Worker API covers recognition, session steps and teacher authentication", async () => {
-  const { worker, env } = setup();
+  let attempts = 0;
+  const model = new class extends FakeModel {
+    generateTransferTask(args) {
+      if (++attempts === 1) throw Object.assign(new Error("临时生成失败"), { status: 502, code: "AI_VERIFICATION_FAILED" });
+      return super.generateTransferTask(args);
+    }
+  }();
+  const { worker, env } = setup({ model });
 
   const status = await call(worker, env, "/api/status");
   assert.equal(status.response.status, 200);
@@ -134,12 +155,22 @@ test("Cloud Worker API covers recognition, session steps and teacher authenticat
   assert.equal(help.response.status, 200);
   const judgment = await call(worker, env, `/api/session/${sessionId}/judgment`, { method: "POST", body: JSON.stringify({ verdict: "合理", reason: "有依据" }) });
   assert.equal(judgment.response.status, 200);
-  const transfer = await call(worker, env, `/api/session/${sessionId}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
+  assert.equal(judgment.payload.session.stage, "error_review");
+  const submitReview = () => call(worker, env, `/api/session/${sessionId}/error-review`, { method: "POST", body: JSON.stringify({ cause: "no_error" }) });
+  assert.equal((await submitReview()).response.status, 502);
+  const afterFailure = await call(worker, env, `/api/session/${sessionId}`);
+  assert.equal(afterFailure.payload.session.stage, "error_review");
+  assert.equal(afterFailure.payload.session.answers.errorReview, undefined);
+  const review = await submitReview();
+  assert.equal(review.payload.task.transferTask.responseMode, "written");
+  assert.equal((await submitReview()).payload.task.transferTask.text, review.payload.task.transferTask.text);
+  assert.equal(attempts, 2);
+  const transfer = await call(worker, env, `/api/session/${sessionId}/transfer`, { method: "POST", body: JSON.stringify({ answer: "我先用两边对应相等的条件。" }) });
   assert.equal(transfer.response.status, 200);
   const reflection = await call(worker, env, `/api/session/${sessionId}/reflection`, { method: "POST", body: JSON.stringify({ selfWork: "先整理条件", aiHelp: "没有", nextTime: "先找关系" }) });
   assert.equal(reflection.response.status, 200);
   assert.equal(reflection.payload.session.stage, "completed");
-  assert.equal(reflection.payload.session.learningOutcome.status, "recognized");
+  assert.equal(reflection.payload.session.learningOutcome.status, "independent");
 
   const denied = await call(worker, env, "/api/teacher/sessions");
   assert.equal(denied.response.status, 403);
@@ -149,27 +180,31 @@ test("Cloud Worker API covers recognition, session steps and teacher authenticat
   assert.equal(teacher.payload.sessions[0].username, "验收学生");
 });
 
-test("方程与几何走完五步，分别记录独立作答和点选证据", async t => {
+test("方程与几何走完六步，保留判别点选和独立迁移作答", async t => {
   const examples = [
     {
       name: "方程",
       original: "解方程 2x＋3＝11。",
       statement: "两边减 3 后得到 x＝8。",
       reasons: ["等式两边必须乘 2", "减 3 后左边仍是 2x", "题目缺少 x 的取值范围"],
-      transfer: { text: "3x＋2＝14。", focusPrompt: "两边减 2 后得到什么等式？", referenceProof: "3x＝12", stepChoice: { options: ["3x＝14", "3x＝12", "x＝12"], correctIndex: 1 } }
+      review: { cause: "reasoning", originalStep: "移项后把2x写成了x。", correction: "两边减3得到2x＝8。" },
+      transfer: { text: "3(x＋2)＝18。", focusPrompt: "写出先处理括号外系数的关键一步。", referenceProof: "两边除以3得x＋2＝6。", responseMode: "written" },
+      answer: "两边除以3，得到x＋2＝6。"
     },
     {
       name: "几何",
       original: "△ABC 中，AB＝AC，判断哪两个角相等。",
       statement: "AB＝AC，所以 ∠A＝∠B。",
       reasons: ["三角形任意两个角都相等", "等边所对的角分别是 ∠C 和 ∠B", "知道两条边相等仍无法判断"],
+      review: { cause: "condition", originalStep: "把等腰三角形的顶角和底角写成相等。", correction: "AB、AC两条等边对应的是∠C和∠B。" },
       transfer: {
         ...sampleTask.transferTask,
-        text: "△DEF 中，DE＝DF，∠D＝40°。",
-        focusPrompt: "要先判断 ∠E 和 ∠F 是否相等，应选哪个已知条件？",
-        referenceProof: "DE＝DF",
-        stepChoice: { options: [{ id: "option-1", text: "∠D＝40°" }, { id: "option-2", text: "DE＝DF" }, { id: "option-3", text: "三角形的内角和是 180°" }], correctOptionId: "option-2" }
-      }
+        text: "△DEF 中，∠E＝∠F＝70°。",
+        focusPrompt: "写出对应相等的边，并说明依据。",
+        referenceProof: "等角对等边，DE＝DF。",
+        responseMode: "written"
+      },
+      answer: "∠E、∠F相等，所对边DF、DE相等。"
     }
   ];
 
@@ -178,10 +213,16 @@ test("方程与几何走完五步，分别记录独立作答和点选证据", as
       async generateJudgmentCard() {
         return { judgmentCard: { statement: example.statement, correctVerdict: "不合理", reason: example.reasons[1], reasonChoice: { options: example.reasons.map((text, index) => ({ id: `option-${index + 1}`, text })), correctOptionId: "option-2" } } };
       }
-      async generateTransferTask() { return { transferTask: example.transfer }; }
+      async generateTransferTask({ session }) {
+        for (const [key, value] of Object.entries(example.review)) assert.equal(session.answers.errorReview[key], value);
+        return { transferTask: example.transfer };
+      }
       evaluateAnswer(input) {
-        if (input.kind === "judgment" || (input.kind === "transfer" && example.transfer.stepChoice)) assert.fail("点选由服务端直接核验");
-        if (input.kind === "transfer") assert.equal(input.answer.text, example.answer);
+        if (input.kind === "judgment") assert.fail("点选由服务端直接核验");
+        if (input.kind === "transfer") {
+          assert.equal(input.answer.text, example.answer);
+          assert.equal(input.task.transferTask.text, example.transfer.text);
+        }
         return super.evaluateAnswer(input);
       }
     }();
@@ -207,28 +248,49 @@ test("方程与几何走完五步，分别记录独立作答和点选证据", as
     assert.equal(judgment.payload.evaluation.decision, "pass");
     assert.equal(judgment.payload.session.answers.judgment.latest.text, example.reasons[1]);
     assert.equal(judgment.payload.session.learningOutcome.stages.find(stage => stage.key === "judgment").status, "recognized");
-    const task = judgment.payload.task.transferTask;
+    assert.equal(judgment.payload.session.stage, "error_review");
+    assert.equal(judgment.payload.task.transferTask, undefined);
+    const review = await send(`${route}/error-review`, example.review);
+    assert.equal(review.response.status, 200);
+    const task = review.payload.task.transferTask;
     assert.equal(task.focusPrompt, example.transfer.focusPrompt);
     assert.doesNotMatch(JSON.stringify(task), /correctOptionId|correctIndex|referenceProof/);
 
-    if (example.transfer.stepChoice) {
-      assert.equal(task.stepOptions.length, 3);
-      const bypass = await send(`${route}/transfer`, { text: "DE＝DF" });
-      assert.equal(bypass.response.status, 400);
-    }
-    const transfer = await send(`${route}/transfer`, { stepOptionId: "option-2" });
+    assert.equal(task.stepOptions, undefined);
+    assert.equal(review.payload.session.transferTask, undefined);
+    const bypass = await send(`${route}/transfer`, { stepOptionId: "option-2" });
+    assert.equal(bypass.response.status, 400);
+    const transfer = await send(`${route}/transfer`, { answer: example.answer });
     assert.equal(transfer.payload.session.stage, "reflection");
-    assert.equal(transfer.payload.session.learningOutcome.stages.find(stage => stage.key === "transfer").status, "recognized");
+    assert.equal(transfer.payload.session.learningOutcome.stages.find(stage => stage.key === "transfer").status, "independent");
     const completed = await send(`${route}/reflection`, { nextTime: "我会自己检查关键条件并写出依据。" });
     assert.equal(completed.payload.session.stage, "completed");
     assert.equal(completed.payload.session.learningOutcome.status, "recognized");
     const teacher = await call(worker, env, "/api/teacher/sessions", { headers: { "x-teacher-token": "teacher-secret" } });
     const evidence = teacher.payload.sessions.find(item => item.sessionId === completed.payload.session.id);
+    assert.equal(evidence.errorReview.originalStep, example.review.originalStep);
+    assert.equal(evidence.errorReview.correction, example.review.correction);
+    assert.equal(evidence.transferQuestion, example.transfer.text);
     assert.match(evidence.task.problemText, /2\+2|2x|ABC/u);
     assert.deepEqual(evidence.retryNotes.map(({ stage, feedback }) => ({ stage, feedback })), [
       { stage: "判别", feedback: `未通过的点选：合理 · ${example.reasons[1]}` }
     ]);
   });
+});
+
+test("已经进入迁移的旧会话继续使用原来的选项", async () => {
+  const model = new FakeModel();
+  const { worker, env, state } = setup({ model });
+  const session = createSession(sampleTask.id, "旧会话");
+  session.stage = STAGES.TRANSFER;
+  state.sessions.set(session.id, session);
+  state.tasks.set(sampleTask.id, { ...sampleTask, transferTask: model.generateTransferTask().transferTask });
+  const route = `/api/session/${session.id}`;
+  const resumed = await call(worker, env, route);
+  assert.equal(resumed.payload.task.transferTask.stepOptions.length, 3);
+  const result = await call(worker, env, `${route}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
+  assert.equal(result.payload.session.stage, "reflection");
+  assert.equal(result.payload.session.learningOutcome.stages.find(stage => stage.key === "transfer").status, "recognized");
 });
 
 test("Cloud Worker marks a structure-only task for teacher review without calling completion mastery", async () => {
@@ -324,7 +386,7 @@ test("Cloud Worker teacher knowledge API supports draft, publish, disable and pr
 
 
 
-test("反思图片看不清保持第五阶段，补充文字后完成且不编造学生反思", async () => {
+test("反思图片看不清保持反思阶段，补充文字后完成且不编造学生反思", async () => {
   class ReflectionModel extends FakeModel {
     evaluateAnswer(args = {}) {
       if (args.kind === "reflection" && args.answer?.imageData) return { decision: "clearer_input", feedback: "反思图片看不清，请补充文字。" };
@@ -335,7 +397,8 @@ test("反思图片看不清保持第五阶段，补充文字后完成且不编�
   const analyzed = await call(worker, env, "/api/problem/analyze", { method: "POST", body: JSON.stringify({ grade: "八年级", problemText: "2+2=？" }) });
   const created = await call(worker, env, "/api/session", { method: "POST", body: JSON.stringify({ username: "验收学生", draftId: analyzed.payload.draftId, draft: analyzed.payload.draft }) });
   const prefix = `/api/session/${created.payload.session.id}`;
-  for (const [step, body] of [["initial", { known: "2", goal: "求和" }], ["help", { action: "understood" }], ["judgment", { verdict: "合理", reason: "条件足够" }], ["transfer", { stepOptionId: "option-1" }]]) await call(worker, env, `${prefix}/${step}`, { method: "POST", body: JSON.stringify(body) });
+  const steps = [["initial", { known: "2", goal: "求和" }], ["help", { action: "understood" }], ["judgment", { verdict: "合理", reason: "条件足够" }], ["error-review", { cause: "unsure" }], ["transfer", { answer: "先写出已知关系。" }]];
+  for (const [step, body] of steps) await call(worker, env, `${prefix}/${step}`, { method: "POST", body: JSON.stringify(body) });
   const blurry = await call(worker, env, `${prefix}/reflection`, { method: "POST", body: JSON.stringify({ imageData: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }) });
   assert.equal(blurry.payload.session.stage, "reflection");
   assert.equal(blurry.payload.session.completedAt, undefined);

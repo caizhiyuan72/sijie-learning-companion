@@ -8,6 +8,7 @@ import {
   finishHelp,
   submitInitial,
   submitJudgment,
+  submitErrorReview,
   submitReflection,
   submitTransfer,
   unlockHint
@@ -128,12 +129,13 @@ const cases = [
   ["18 判别允许简短但有依据的回答", () => {
     const session = toJudgment();
     submitJudgment(session, { verdict: "不合理", reason: "还缺少条件。" });
-    assert.equal(session.stage, STAGES.TRANSFER);
+    assert.equal(session.stage, STAGES.ERROR_REVIEW);
     assert.equal(session.attemptCounts.judgment, 1);
   }],
   ["19 迁移允许简短结论并进入反思", () => {
     const session = toJudgment();
     submitJudgment(session, { verdict: "信息不足", reason: "题干没有给出角的关系。" });
+    submitErrorReview(session, { cause: "unsure" });
     submitTransfer(session, { answer: "先看对应角" });
     assert.equal(session.stage, STAGES.REFLECTION);
     assert.equal(session.attemptCounts.transfer, 1);
@@ -143,8 +145,9 @@ const cases = [
     submitJudgment(session, { verdict: "不合理", reason: "理由还不完整" }, { decision: "retry", feedback: "再想一步" });
     assert.equal(session.stage, STAGES.JUDGMENT);
     submitJudgment(session, { verdict: "不合理", reason: "仍然没有说明条件" }, { decision: "retry", feedback: "我来补充关键点" });
-    assert.equal(session.stage, STAGES.TRANSFER);
+    assert.equal(session.stage, STAGES.ERROR_REVIEW);
     assert.equal(session.answers.judgment.evaluation.decision, "assisted");
+    submitErrorReview(session, { cause: "unsure" });
     submitTransfer(session, { text: "我先找对应关系" }, { decision: "retry" });
     assert.equal(session.stage, STAGES.TRANSFER);
     submitTransfer(session, { imageData: IMAGE_DATA }, { decision: "retry" });

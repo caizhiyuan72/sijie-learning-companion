@@ -152,6 +152,8 @@ function hasMarker(text, marker) {
 function operationFor(body) {
   const text = requestText(body);
   if (text.includes("二次核验器")) return "verify";
+  if (text.includes("只判断这个步骤能看出的首要问题")) return "error-review";
+  if (text.includes("你是初中数学迁移题生成器") && text.includes("给一题短作答题")) return "written-transfer-generation";
   if (hasMarker(text, "BLURRY_IMAGE")) return "analyze-blurry";
   if (hasMarker(text, "NON_GEOMETRY")) return "analyze-nongeometry";
   if (hasMarker(text, "GENERAL_MATH") && text.includes("学生补充文字")) return "analyze-general-math";
@@ -190,6 +192,16 @@ function modelPayload(operation, body) {
   const text = requestText(body);
 
   if (operation === "verify") return { valid: true };
+  if (operation === "error-review") return { cause: "condition", evidence: "只凭AB等于AC" };
+  if (operation === "written-transfer-generation") return {
+    ...generatedTask.transferTask,
+    text: "在△PQR中，M为QR的中点。已知∠QMP＝∠PMR，说明怎样证明PQ＝PR。",
+    diagramDescription: "△PQR中，点M在QR上，连接PM。",
+    conditionChange: "改用两侧角相等，反向证明两腰相等。",
+    focusPrompt: "写出证明△PQM和△PRM全等的条件和判定。",
+    referenceProof: "QM＝MR、PM＝PM、∠QMP＝∠PMR，由SAS证明全等。",
+    answerOutline: "用SAS证明全等，再由对应边相等得到PQ＝PR。"
+  };
 
   if (operation === "analyze-blurry") {
     return {
@@ -860,7 +872,7 @@ test("三级后保留卡点，理解核验通过后才进入判别", async () =>
   assertStage(judgment.body.session, "judgment", ["judgment_pending"]);
 });
 
-test("判别最多允许两次，第二次通过后才解锁迁移题", async () => {
+test("判别后确认错因，生成针对本次错步的书面迁移并隐藏答案", async () => {
   const { id } = await createConfirmedSession();
   await request(`/api/session/${id}/initial`, {
     method: "POST",
@@ -890,15 +902,34 @@ test("判别最多允许两次，第二次通过后才解锁迁移题", async ()
   });
   assert.equal(second.response.status, 200);
   assert.equal(responseDecision(second.body), "pass");
-  assertStage(second.body.session, "transfer", ["transfer_pending"]);
-  const transfer = extractTransfer(second.body);
-  assert.ok(transfer?.text, "判别通过后应返回迁移题");
+  assertStage(second.body.session, "error_review");
+  assert.equal(extractTransfer(second.body), null);
+  assert.ok(second.body.task.errorReviewCauses.some(item => item.id === "condition"));
+  const originalStep = "只凭AB等于AC就认为D点两个角相等。";
+  const suggestion = await request(`/api/session/${id}/error-review`, {
+    method: "POST", body: JSON.stringify({ action: "suggest", originalStep })
+  });
+  assert.deepEqual(suggestion.body.suggestion, { cause: "condition", causeLabel: "读漏或用错了条件", evidence: "只凭AB等于AC" });
+  const before = await request(`/api/session/${id}`);
+  assert.equal(before.body.session.answers.errorReview, undefined);
+  const beforeCalls = fakeRequests.length;
+  const reviewed = await finishReview(id, { cause: "condition", originalStep, correction: "先用D是中点，得到BD等于CD。" });
+  assert.ok(fakeRequests.slice(beforeCalls).some(call => call.operation === "written-transfer-generation" && requestText(call.body).includes("先用d是中点，得到bd等于cd")));
+  assert.equal(reviewed.body.session.answers.errorReview.cause, "condition");
+  assert.equal(reviewed.body.session.transferTask, undefined);
+  assert.equal(reviewed.body.session.learningOutcome.stages.find(stage => stage.key === "error_review").countsTowardMastery, false);
+  const transfer = extractTransfer(reviewed.body);
+  assert.ok(transfer?.text, "确认错因后应返回新迁移题");
+  assert.equal(transfer.responseMode, "written");
+  assert.equal(transfer.stepOptions, undefined);
   assert.ok(transfer?.diagramSpec, "迁移题应携带结构化diagramSpec");
-  assert.match(transfer.knowledgePoint, /SSS|全等|等腰/);
+  assert.equal(transfer.knowledgePoint, undefined);
   assert.match(transfer.diagramDescription, /PQR|M/);
   assert.equal(JSON.stringify(transfer).includes("<svg"), false);
   assert.equal(JSON.stringify(transfer).includes(referenceSecret), false);
   assert.equal(JSON.stringify(transfer).includes(h1Secret), false);
+  assert.doesNotMatch(JSON.stringify(reviewed.body), /referenceProof|answerOutline|由SAS证明全等/u);
+  assert.equal((await request(`/api/session/${id}`)).body.task.transferTask.text, transfer.text);
 
   const third = await request(`/api/session/${id}/judgment`, {
     method: "POST",
@@ -907,7 +938,7 @@ test("判别最多允许两次，第二次通过后才解锁迁移题", async ()
   assert.equal(third.response.status, 409);
 });
 
-test("迁移单选题最多两次，第二次选对后进入反思", async () => {
+test("书面迁移要求作答，首次失败保留重试机会，写对依据进入反思", async () => {
   const { id } = await createConfirmedSession();
   await request(`/api/session/${id}/initial`, {
     method: "POST",
@@ -929,19 +960,24 @@ test("迁移单选题最多两次，第二次选对后进入反思", async () =>
     body: JSON.stringify({ verdict: "不合理", reason: "JUDGE_SECOND：缺少全等证明，不能只看图形。" })
   });
   assert.equal(judgment.response.status, 200);
-  assertStage(judgment.body.session, "transfer", ["transfer_pending"]);
+  assertStage(judgment.body.session, "error_review");
+  await finishReview(id);
+  const choice = await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
+  assert.equal(choice.body.code, "WRITTEN_TRANSFER_REQUIRED");
 
   const wrong = await request(`/api/session/${id}/transfer`, {
     method: "POST",
-    body: JSON.stringify({ stepOptionId: "option-1" })
+    body: JSON.stringify({ answer: "TRANSFER_WRONG：只写结论PQ＝PR。" })
   });
   assert.equal(wrong.response.status, 200);
   assert.equal(responseDecision(wrong.body), "retry");
   assertStage(wrong.body.session, "transfer", ["transfer_pending"]);
+  assert.equal(wrong.body.session.attemptCounts.transfer, 1);
+  assert.doesNotMatch(wrong.body.evaluation.feedback, /SAS|完整解析/u);
 
   const right = await request(`/api/session/${id}/transfer`, {
     method: "POST",
-    body: JSON.stringify({ stepOptionId: "option-2" })
+    body: JSON.stringify({ answer: "TRANSFER_RIGHT：QM＝MR，PM是公共边，夹角相等，由SAS全等。" })
   });
   assert.equal(right.response.status, 200);
   assert.equal(responseDecision(right.body), "pass");
@@ -954,7 +990,7 @@ test("迁移单选题最多两次，第二次选对后进入反思", async () =>
   assert.equal(third.response.status, 409);
 });
 
-test("完成反思后区分流程完成与辅助继续，保留五阶段证据", async () => {
+test("完成反思后区分流程完成与辅助继续，保留六阶段证据", async () => {
   const { id } = await createConfirmedSession();
   await request(`/api/session/${id}/initial`, { method: "POST", body: JSON.stringify({ text: "ROOT_ERROR_RETRY：我需要帮助。" }) });
   for (const level of [1, 2, 3]) {
@@ -964,13 +1000,14 @@ test("完成反思后区分流程完成与辅助继续，保留五阶段证据",
   await request(`/api/session/${id}/judgment`, { method: "POST", body: JSON.stringify({ verdict: "合理", reason: "JUDGE_FIRST：我暂时判断合理但依据不足。" }) });
   await finishChecked(id);
   await request(`/api/session/${id}/judgment`, { method: "POST", body: JSON.stringify({ verdict: "不合理", reason: "JUDGE_SECOND：仅凭等腰条件不能推出目标。" }) });
-  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-1" }) });
-  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ stepOptionId: "option-2" }) });
+  await finishReview(id);
+  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ answer: "TRANSFER_WRONG：只写结论。" }) });
+  await request(`/api/session/${id}/transfer`, { method: "POST", body: JSON.stringify({ answer: "TRANSFER_RIGHT：由SAS证明两个三角形全等。" }) });
 
   const reflection = await request(`/api/session/${id}/reflection`, {
     method: "POST",
     body: JSON.stringify({
-      text: "我完成了四步反思。",
+      text: "我完成了反思。",
       selfWork: "我自己找到了等腰和中点提供的相等边。",
       aiHelp: "AI的三级提示让我想到用SSS和邻补角。",
       nextTime: "下次先列出已知关系，再匹配全等判定。"
@@ -980,7 +1017,7 @@ test("完成反思后区分流程完成与辅助继续，保留五阶段证据",
   assertStage(reflection.body.session, "completed", ["done"]);
   assert.equal(reflection.body.session.learningOutcome.flowCompleted, true);
   assert.equal(reflection.body.session.learningOutcome.status, "assisted");
-  assert.equal(reflection.body.session.learningOutcome.stages.length, 5);
+  assert.equal(reflection.body.session.learningOutcome.stages.length, 6);
   assert.equal(reflection.body.summary.title, "本轮流程已完成");
   assert.equal(reflection.body.summary.learningOutcome.status, "assisted");
   assert.match(JSON.stringify(reflection.body), /selfWork|aiHelp|nextTime|反思|summary/);
@@ -988,7 +1025,7 @@ test("完成反思后区分流程完成与辅助继续，保留五阶段证据",
   const timeline = await request(`/api/session/${id}`);
   assert.equal(timeline.response.status, 200);
   assertStage(timeline.body.session, "completed", ["done"]);
-  assert.ok(Array.isArray(timeline.body.events), "会话详情应保留五阶段事件时间线");
+  assert.ok(timeline.body.events.some(event => event.type === "error_review_recorded"));
   assert.equal(timeline.body.session.learningOutcome.flowCompleted, true);
   assert.equal(timeline.body.session.learningOutcome.status, "assisted");
 });
@@ -1072,6 +1109,13 @@ async function finishChecked(id) {
   const result = await request(`/api/session/${id}/help`, { method: "POST", body: JSON.stringify({ action: "finish", text: "HELP_UNDERSTOOD：AD是公共边，所以AD等于AD。" }) });
   assert.equal(result.response.status, 200);
   assert.equal(result.body.session.stage, "judgment");
+}
+
+async function finishReview(id, input = { cause: "unsure" }) {
+  const result = await request(`/api/session/${id}/error-review`, { method: "POST", body: JSON.stringify(input) });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assertStage(result.body.session, "transfer");
+  return result;
 }
 
 test("先思选择卡点不伪造答案；理解声明和空按钮不跳阶段；教师可以查看证据", async () => {

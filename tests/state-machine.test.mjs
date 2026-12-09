@@ -10,6 +10,7 @@ import {
   sanitizeSession,
   submitInitial,
   submitJudgment,
+  submitErrorReview,
   submitReflection,
   submitTransfer,
   unlockHint
@@ -40,7 +41,7 @@ function judgmentSession() {
   return session;
 }
 
-test("四步状态路径按顺序完成，先思支持宽松表达", () => {
+test("六步状态路径按顺序完成，先思支持宽松表达", () => {
   const session = createSession(task.id, "模拟-001");
   submitInitial(session, { text: "我觉得比较两个三角形" });
   applyInitialEvaluation(session, {
@@ -52,6 +53,12 @@ test("四步状态路径按顺序完成，先思支持宽松表达", () => {
   assert.equal(session.stage, STAGES.HINT_1);
   finishHelp(session, { text: "AD是公共边，所以AD等于AD。", evaluation: { decision: "pass" } });
   submitJudgment(session, { verdict: "不合理", reason: "只看图形还不够，需要条件。" }, { decision: "pass" });
+  assert.equal(session.stage, STAGES.ERROR_REVIEW);
+  assert.throws(() => submitTransfer(session, { text: "直接跳到迁移" }), { code: "STAGE_SKIP_BLOCKED" });
+  assert.throws(() => submitErrorReview(session, { cause: "condition", originalStep: "只看图形" }), { code: "INVALID_ERROR_REVIEW" });
+  assert.equal(session.answers.errorReview, undefined);
+  submitErrorReview(session, { cause: "condition", originalStep: "只凭图上的角相等", correction: "由中点得到 BD＝CD，再用公共边与等腰条件。" });
+  assert.equal(session.answers.errorReview.cause, "condition");
   assert.equal(session.stage, STAGES.TRANSFER);
   submitTransfer(session, { text: "换个图形也先找相等边" }, { decision: "pass" });
   assert.equal(session.stage, STAGES.REFLECTION);
@@ -138,7 +145,7 @@ test("判别第一次retry仍留在判别，第二次后转为assisted", () => {
   assert.equal(session.attemptCounts.judgment, 1);
   assert.equal(session.answers.judgment.evaluation.decision, "retry");
   submitJudgment(session, { verdict: "不合理", reason: "缺少已知条件支持" }, { decision: "retry" });
-  assert.equal(session.stage, STAGES.TRANSFER);
+  assert.equal(session.stage, STAGES.ERROR_REVIEW);
   assert.equal(session.attemptCounts.judgment, 2);
   assert.equal(session.answers.judgment.evaluation.decision, "assisted");
   assert.equal(session.assistance.judgment, true);
@@ -148,13 +155,14 @@ test("判别选择必须合法且依据可用图片提交", () => {
   const session = judgmentSession();
   assert.throws(() => submitJudgment(session, { verdict: "不知道", reason: "看不清" }), /合理.*不合理.*信息不足/);
   submitJudgment(session, { verdict: "信息不足", imageData: IMAGE_DATA }, { decision: "pass" });
-  assert.equal(session.stage, STAGES.TRANSFER);
+  assert.equal(session.stage, STAGES.ERROR_REVIEW);
   assert.equal(session.answers.judgment.latest.image.provided, true);
 });
 
 test("迁移第一次retry可重试，第二次后进入反思并标记assisted", () => {
   const session = judgmentSession();
   submitJudgment(session, { verdict: "合理", reason: "条件看起来够用" }, { decision: "pass" });
+  submitErrorReview(session, { cause: "unsure" });
   submitTransfer(session, { text: "我试着找对应边" }, { decision: "retry", nextPrompt: "再写一条关系" });
   assert.equal(session.stage, STAGES.TRANSFER);
   assert.equal(session.attemptCounts.transfer, 1);
@@ -168,12 +176,14 @@ test("迁移第一次retry可重试，第二次后进入反思并标记assisted"
 test("反思没有固定字数门槛，任一字段或图片即可完成", () => {
   const textSession = judgmentSession();
   submitJudgment(textSession, { verdict: "合理", reason: "可以" }, { decision: "pass" });
+  submitErrorReview(textSession, { cause: "no_error" });
   submitTransfer(textSession, { text: "对应关系" }, { decision: "pass" });
   submitReflection(textSession, { nextTime: "记条件" });
   assert.equal(textSession.stage, STAGES.COMPLETED);
 
   const imageSession = judgmentSession();
   submitJudgment(imageSession, { verdict: "合理", reason: "可以" }, { decision: "pass" });
+  submitErrorReview(imageSession, { cause: "no_error" });
   submitTransfer(imageSession, { text: "对应关系" }, { decision: "pass" });
   submitReflection(imageSession, { aiHelpImageData: IMAGE_DATA });
   assert.equal(imageSession.stage, STAGES.COMPLETED);
