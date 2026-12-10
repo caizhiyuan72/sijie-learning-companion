@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { sampleTask } from "../lib/sample-task.mjs";
 import { normalizeErrorReview } from "../lib/error-review.mjs";
+import { checkPercentageStep } from "../lib/percentage-steps.mjs";
 import { evaluateTransferAnswer } from "../lib/transfer-answer.mjs";
 import { requestPointHint } from "../lib/help-request.mjs";
 import { createSession, STAGES } from "../lib/state-machine.mjs";
@@ -594,6 +595,35 @@ const priceProblem = {
   proofGoal: "求最终价格", referenceProof: "100×1.2×0.8＝96元。"
 };
 
+test("同一份列式正确的草稿稳定归为算错，保留原文依据", async () => {
+  let calls = 0;
+  const client = new DeepSeekClient("", { fetch: async () => {
+    calls++;
+    return response('{"cause":"concept","evidence":"100×1.2×0.8＝100"}');
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const originalStep = "我知道要以涨价后的120元为基数，列100×1.2×0.8＝100元。";
+  for (const attempt of [1, 2]) {
+    const result = await client.suggestErrorCause({ task: priceProblem, originalStep });
+    assert.deepEqual(result, { cause: "calculation", causeLabel: "方法对，算错了", evidence: "100×1.2×0.8＝100" }, `第${attempt}次`);
+  }
+  assert.equal(calls, 0);
+});
+
+test("只核对可确认的连续变价算式，正确修订和未识别写法留在正常流程", () => {
+  for (const draft of [
+    "我列１００×１２０％×８０％＝１００元。",
+    "乘法写成100×(1+20%)×(1－20%)＝100元。",
+    "第二步用120×8÷10＝100元。"
+  ]) assert.equal(checkPercentageStep(priceProblem, draft)?.cause, "calculation", draft);
+  assert.equal(checkPercentageStep(priceProblem, "我不能把降价额写成100×20%。"), null);
+  assert.equal(checkPercentageStep(priceProblem, "降价额是100×20%＋20×20%。"), null);
+  assert.equal(checkPercentageStep(priceProblem, "我把降价额写成120×20%。")?.cause, "no_error");
+  assert.equal(checkPercentageStep(priceProblem, "原来写错了，现在列100×1.2×0.8＝96元。")?.cause, "no_error");
+  assert.equal(checkPercentageStep(priceProblem, "100×1.2×0.8＝100－4元。"), null);
+  assert.equal(checkPercentageStep({ problemText: "原价100元，先涨20%，再按原价降20%。" }, "我写100×1.2×0.8＝100元。"), null);
+});
+
 test("新会话只核验原题提示，判别和迁移等到对应阶段再出", async () => {
   const requests = [];
   const client = new DeepSeekClient("", { fetch: async (_url, options) => {
@@ -668,9 +698,9 @@ test("百分比迁移拒绝线上错发的拱门题，再用原题和错因核�
 
 test("求助卡点标签缺失时，以两份草稿的原文先指出错步再给局部例子", async () => {
   const drafts = [
-    "涨价后是120元，我还是从100元算降价的20%，所以把降价额写成100×20%。",
-    "我还是把降价额写成100×20%，用原价100元作降价的基数。",
-    "虽然涨价后是120元，第二次我仍用原价100元算这20%，列成100×(20÷100)。"
+    "涨价后是120元，但计算降价额我还是想从最早的金额算。",
+    "我还是用原价作降价的基数，没有改成变化后的价。",
+    "虽然涨价后是120元，第二次我仍选最早的标价作为降价基数。"
   ];
   let comparisons = 0;
   const client = new DeepSeekClient("", { fetch: async (_url, options) => {
@@ -678,7 +708,11 @@ test("求助卡点标签缺失时，以两份草稿的原文先指出错步再�
     const system = messages[0].content;
     let payload;
     if (system.includes("二次核验器")) payload = { valid: true };
-    else if (system.includes("根据学生实际写出的内容定位卡点")) payload = { steps: [] };
+    else if (system.includes("根据学生实际写出的内容定位卡点")) {
+      const evidence = messages[1].content.split("本次学生作答：").at(-1);
+      const round = drafts.indexOf(evidence);
+      payload = { steps: round > 0 ? [{ id: "s1", status: round === 1 ? "stuck" : "known", evidence }] : [] };
+    }
     else if (system.includes("比较学生的两次实际作答")) {
       comparisons++;
       const { previousText, text } = JSON.parse(messages[1].content);
@@ -700,8 +734,53 @@ test("求助卡点标签缺失时，以两份草稿的原文先指出错步再�
   const replies = [];
   for (const text of drafts) replies.push((await requestPointHint({ task, session, body: { text }, model: client })).publicReply);
   assert.equal(comparisons, 2);
-  assert.equal(session.answers.hint2.stuckStepId, undefined);
+  assert.equal(session.answers.hint1.stuckStepId, undefined);
+  assert.equal(session.answers.hint2.stuckStepId, "s1");
   assert.deepEqual(replies.map(reply => reply.approach), [undefined, "error_feedback", "worked_example"]);
+});
+
+test("第三轮进度误判时继续按百分比错步给异题示范，修正后不再升档", async () => {
+  const originalDrafts = [
+    "涨价后是120元，我还是从100元算降价的20%，所以把降价额写成100×20%。",
+    "我还是把降价额写成100×20%，用原价100元作降价的基数。"
+  ];
+  const stillWrong = "虽然涨价后是120元，第二次我仍用原价100元算这20%，列成100×(20÷100)。";
+  const corrected = "原来把降价额写成100×20%，现在把降价额写成120×20%。";
+  const task = { ...priceProblem, protectedPhrases: ["96元"], hints: [1, 2, 3].map(level => ({ id: `h${level}`, level })) };
+  const step = { id: "s1", label: "第二次降价以哪个量为基数？" };
+  async function run(finalDraft) {
+    let generated = 0;
+    const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+      const { messages } = JSON.parse(options.body);
+      const system = messages[0].content;
+      if (system.includes("二次核验器")) return response('{"valid":true}');
+      if (system.includes("根据学生实际写出的内容定位卡点")) {
+        const evidence = messages[1].content.split("本次学生作答：").at(-1);
+        // Both deliberately contradict the third draft's actual equation.
+        const status = evidence === stillWrong ? "known" : "stuck";
+        return response(JSON.stringify({ steps: [{ id: step.id, status, evidence }] }));
+      }
+      assert.doesNotMatch(system, /比较学生的两次实际作答/u, "已有可核对的算式，无需让模型猜测是否同一处卡点");
+      generated++;
+      if (system.includes("学生在同一步再次遇到困难")) return response(JSON.stringify({ action: "hint", message: "你把原价放进了第二次计算。请在题干里找降价发生前的金额。" }));
+      return response(JSON.stringify({ action: "question", message: generated === 1 ? "第二次是以哪个金额为基数？" : "你怎样验证自己的列式对应题目条件？" }));
+    }});
+    client.setRuntimeKey("test-only-runtime-key");
+    const session = createSession("price", "synthetic");
+    session.stage = STAGES.HINT_1;
+    session.adaptiveHelp = { steps: [step] };
+    const hints = [];
+    for (const text of [...originalDrafts, finalDraft]) hints.push((await requestPointHint({ task, session, body: { text }, model: client })).publicReply);
+    return { hints, generated };
+  }
+  const repeated = await run(stillWrong);
+  assert.deepEqual(repeated.hints.map(reply => reply.approach), [undefined, "error_feedback", "worked_example"]);
+  assert.equal(repeated.generated, 2);
+  assert.match(repeated.hints[2].message, /80×15%/u);
+  assert.doesNotMatch(repeated.hints[2].message, /96元|120×20%/u);
+  const resolved = await run(corrected);
+  assert.equal(resolved.hints[2].approach, undefined);
+  assert.equal(resolved.generated, 3);
 });
 
 test("没有作答原文证据不能确认反复卡壳，逐字重复提示重试后改用安全提示", async () => {
@@ -807,6 +886,23 @@ test("异题示范拒绝只反问的候选，并沿用原题结果拦截", async
   assert.equal(generations, 2);
   assert.equal(reply.blocked, true);
   assert.doesNotMatch(reply.message, /96元/u);
+});
+
+test("异题示范两次核验失败时返回一条可用的安全提示", async () => {
+  let checks = 0;
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    if (messages[0].content.includes("二次核验器")) {
+      checks++;
+      return response('{"valid":false,"issues":["例题仍复用了原题的待求值"]}');
+    }
+    return response('{"action":"hint","message":"仍然使用原题的待求值做例子。"}');
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const reply = await client.generateHint({ task: { problemText: "解方程2x+1=7。" }, hint: { level: 3 }, approach: "worked_example" });
+  assert.equal(checks, 2);
+  assert.equal(reply.action, "clarify");
+  assert.match(reply.message, /请写出你准备使用/u);
 });
 
 test("自编同题两种错因经过核对进入动态出题，未知错因走通用变式", async () => {
