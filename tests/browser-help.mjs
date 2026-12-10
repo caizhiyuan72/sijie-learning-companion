@@ -170,11 +170,13 @@ async function installApiMocks(page, config = {}) {
         const level = state.completedHints.length + 1;
         const currentOptions = roundHelpOptions[state.currentRound] || initialHelpOptions;
         const selected = currentOptions.find(item => item.id === body.selectedStuckPointId) || null;
+        const approach = config.showAdaptiveHint && body.text ? ({ 2: "error_feedback", 3: "worked_example" })[level] : null;
+        const reply = { action: "hint", message: `提示${level}：先找出题目中相邻的两个数量关系。`, ...(approach ? { approach } : {}) };
         state.completedHints.push(`h${level}`);
         state.helpSelections.push({ hintLevel: level, selectedStuckPoint: selected, at: new Date().toISOString() });
-        state.hints.push({ level, student: { ...(selected ? { selectedStuckPoint: selected } : {}), ...(body.text ? { text: body.text } : {}) }, reply: { action: "hint", message: `提示${level}：先找出题目中相邻的两个数量关系。` }, at: new Date().toISOString() });
+        state.hints.push({ level, student: { ...(selected ? { selectedStuckPoint: selected } : {}), ...(body.text ? { text: body.text } : {}) }, reply, at: new Date().toISOString() });
         state.currentRound = Math.min(state.currentRound + 1, roundHelpOptions.length - 1);
-        return json(route, { session: sessionFor(state, "help", state.completedHints), task: taskForRound(state.currentRound), evaluation: { decision: "retry", feedback: "先看清你选择的这个关系。", nextPrompt: "请解释这个关系为什么成立。" }, reply: { action: "hint", message: `提示${level}：先找出题目中相邻的两个数量关系。` } });
+        return json(route, { session: sessionFor(state, "help", state.completedHints), task: taskForRound(state.currentRound), evaluation: { decision: "retry", feedback: "先看清你选择的这个关系。", nextPrompt: "请解释这个关系为什么成立。" }, reply });
       }
       if (body.action === "finish") return json(route, { session: sessionFor(state, "judgment", state.completedHints), task: taskForRound(state.currentRound), evaluation: { decision: "pass", feedback: "理解说明已通过。" } });
       if (body.action === "understood") return json(route, { session: sessionFor(state, "judgment", state.completedHints), task: taskForRound(state.currentRound), evaluation: { decision: "assisted", feedback: "已进入判别。" } });
@@ -244,7 +246,7 @@ async function main() {
   const executablePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   const browser = await chromium.launch({ ...(existsSync(executablePath) ? { executablePath } : {}), headless: true });
   try {
-    const mobile = await openHelpPage(browser, baseUrl, { viewport: { width: 390, height: 844 }, mobile: true, config: { hintDelayMs: 900 } });
+    const mobile = await openHelpPage(browser, baseUrl, { viewport: { width: 390, height: 844 }, mobile: true, config: { hintDelayMs: 900, showAdaptiveHint: true } });
     const { page, context, requests } = mobile;
     assert.equal(await page.locator("#helpPrimarySubmit").isDisabled(), true, "未选卡点时主按钮应禁用");
     assert.equal(await page.locator(".help-option").count(), 4, "初始应显示四个卡点");
@@ -269,13 +271,19 @@ async function main() {
     assert.equal(requests.at(-1)?.body.action, "hint", "主按钮始终请求提示模式");
     await stableScreenshot(page, join(outputDir, "mobile-help-round-1.png"));
     await choose(page, 0);
+    await page.click("#helpInputPanel summary");
+    await page.fill("#helpForm textarea", "我重新写了两个量的关系。");
     await page.click("#helpPrimarySubmit");
     await page.waitForFunction(() => document.querySelector(".help-options-meta")?.textContent?.includes("2/3"));
+    assert.equal(await page.locator(".help-latest-label strong").innerText(), "定位卡点");
     assert.equal(await page.locator(".help-option input:checked").count(), 0, "第二轮提示成功后仍不应预选");
     assert.match(await page.locator(".help-option").first().innerText(), /仍/u, "第二轮应显示新一轮的卡点文案");
     await choose(page, 1);
+    await page.click("#helpInputPanel summary");
+    await page.fill("#helpForm textarea", "这次我换了写法，还是卡在这里。");
     await page.click("#helpPrimarySubmit");
     await page.waitForFunction(() => document.querySelector(".help-options-meta")?.textContent?.includes("3/3"));
+    assert.equal(await page.locator(".help-latest-label strong").innerText(), "换一道题示范一步");
     assert.equal(await page.locator("#requestTeacherHelp").isVisible(), true, "三级提示后应显示提交教师按钮");
     assert.equal(await page.locator(".help-option input:checked").count(), 0, "第三轮新卡点也不应预选");
     await page.click("details:has(.hint-history) summary");

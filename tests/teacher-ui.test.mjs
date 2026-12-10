@@ -26,13 +26,19 @@ test("教师卡片明确区分独立通过、辅助继续和已有作答记录",
   assert.match(cardMarkup(summary({ status: "review_required", label: "需教师复核", description: "任务只通过结构校验。" }), 0), /已有作答记录/u);
 });
 
+test("教师看板沿用迁移的首答标签并显示反馈后重试通过", () => {
+  const first = { key: "transfer", label: "迁移", status: "independent", statusLabel: "首答独立通过" };
+  const retried = { ...first, status: "retry_passed", statusLabel: "反馈后通过" };
+  assert.match(cardMarkup(summary({ status: "independent", stages: [first] }), 0), /迁移<\/span><strong>首答独立通过/u);
+  assert.match(cardMarkup(summary({ status: "assisted", stages: [retried] }), 0), /迁移<\/span><strong>反馈后通过/u);
+});
 test("缺少统一结果标记时，教师卡片不把完成态当成掌握", () => {
   const html = cardMarkup(summary(undefined), 0);
   assert.match(html, /完成态不等于掌握/u);
   assert.match(html, /暂无核验记录/u);
 });
 
-test("教师卡片显示五阶段状态、理由和独立结果的复核降级", () => {
+test("教师卡片显示阶段状态、理由和独立结果的复核降级", () => {
   const stages = [
     { key: "initial_thinking", label: "先思", status: "independent", statusLabel: "独立通过", reason: "条件和目标已说明。" },
     { key: "help", label: "求助", status: "assisted", statusLabel: "辅助继续", reason: "使用过一级提示。" },
@@ -49,7 +55,7 @@ test("教师卡片显示五阶段状态、理由和独立结果的复核降级",
     stages
   }), 0);
   assert.match(html, /学习结果标记（不等同掌握）<\/h4><p><strong>已有作答记录/u);
-  assert.match(html, /五阶段核验/u);
+  assert.match(html, /各阶段记录/u);
   assert.match(html, /先思/u);
   assert.match(html, /辅助继续/u);
   assert.match(html, /尚未验证/u);

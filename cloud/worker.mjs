@@ -1,8 +1,9 @@
-import { advanceHelpOptions, helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
+import { helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "../lib/help-request.mjs";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "../lib/task-schema.mjs";
 import { normalizeStageChoice, resolveStageChoice } from "../lib/stage-choice.mjs";
+import { evaluateTransferAnswer } from "../lib/transfer-answer.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "../lib/guardrails.mjs";
 import { summarizeLearningOutcome, publicTaskReview } from "../lib/learning-outcome.mjs";
 import { summarizeSession } from "../lib/teacher-summary.mjs";
@@ -20,17 +21,16 @@ import {
   requestAssistance,
   StageError,
   applyInitialEvaluation,
-  availableHint,
   createSession,
   normalizeUsername,
+  normalizeStudentAnswer,
   finishHelp,
-  recordHintEvaluation,
   sanitizeSession,
   submitInitial,
   submitJudgment,
+  submitErrorReview,
   submitReflection,
-  submitTransfer,
-  unlockHint
+  submitTransfer
 } from "../lib/state-machine.mjs";
 import { D1Store } from "./d1-store.mjs";
 
@@ -104,6 +104,7 @@ function studentBody(body = {}) {
     selectedStuckPointId: body.selectedStuckPointId,
     known: cleanText(body.known || body.knownFacts || body.givens),
     goal: cleanText(body.goal || body.proofGoal || body.target),
+    firstIdea: cleanText(body.firstIdea),
     text: cleanText(body.text || body.answer || body.reason),
     answer: cleanText(body.answer || body.text),
     reason: cleanText(body.reason || body.text),
@@ -154,6 +155,7 @@ function publicSession(session, { includeKnowledge = false } = {}) {
   const safe = sanitizeSession(session, { includeUsername: false });
   delete safe.whaleHelp;
   delete safe.adaptiveHelp;
+  delete safe.transferTask;
   safe.learningOutcome = summarizeLearningOutcome(session, { publicView: true });
   if (session.taskReview) safe.taskReview = publicTaskReview(session.taskReview);
   const references = Array.isArray(safe.knowledgeReferences) ? safe.knowledgeReferences : [];
@@ -341,7 +343,7 @@ async function handleApi(request, env, store, model, url) {
     if (!analysis.problemText || !analysis.proofGoal || analysis.isGeometryProof && !analysis.diagramDescription) return json(400, { error: analysis.isGeometryProof ? "请补全题目文字、求证目标和图形关系后再开始。" : "请补全题目文字和求解目标后再开始。", code: "INCOMPLETE_CONFIRMED_PROBLEM" });
     let generated;
     try {
-      generated = await model.generateTask({ analysis, imageData: body2.imageData || null });
+      generated = await model.generateTask({ analysis, imageData: body2.imageData || null, deferActivities: true });
     } catch (error) {
       markModelError(error, "task_generation", request);
       const retryable = new Set(["AI_VERIFICATION_FAILED", "MODEL_JSON_INVALID", "MODEL_EMPTY_CONTENT", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_FAILED", "MODEL_TIMEOUT", "MODEL_NOT_CONFIGURED"]);
@@ -367,15 +369,17 @@ async function handleApi(request, env, store, model, url) {
       }
     });
   }
-  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|transfer|reflection))?$/);
+  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|error-review|transfer|reflection))?$/);
   if (!match) return json(404, { error: "接口不存在。" });
   const session = await store.session(match[1]);
   if (!session) return json(404, { error: "会话不存在或已失效。" });
   let task = await store.taskById(session.taskId);
   if (!task) return json(404, { error: "学习任务不存在，请重新导入题目。" });
+  if (session.transferTask) task = { ...task, transferTask: session.transferTask };
+  const expectedUpdatedAt = session.updatedAt ?? null;
   if (request.method === "GET" && !match[2]) {
-    if (session.stage === STAGES.TRANSFER && !normalizeStageChoice(task.transferTask?.stepChoice)) {
-      task = await prepareTransfer(task, session, model, store, { resume: true });
+    if (session.stage === STAGES.TRANSFER && !session.transferTask && !normalizeStageChoice(task.transferTask?.stepChoice)) {
+      task = await restoreLegacyTransfer(task, session, model, store);
     }
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), events: await store.events(session.id) });
   }
@@ -410,8 +414,8 @@ async function handleApi(request, env, store, model, url) {
         const result = await requestPointHint({ task, session, body, model });
         recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
         await store.saveSession(sanitizeSession(session));
-        if (result.hintLevel) await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "hint_delivered", hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: Boolean(result.reply?.blocked) });
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...result.reply ? { reply: { action: result.reply.action, message: result.reply.message, blocked: Boolean(result.reply.blocked) } } : {} });
+        if (result.hintLevel) await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "hint_delivered", hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: result.publicReply.blocked });
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.publicReply ? { reply: result.publicReply } : {}) });
       }
       if (body.action === "teacher") {
         if (body.imageData) parseImageData(body.imageData);
@@ -441,7 +445,7 @@ async function handleApi(request, env, store, model, url) {
       const evaluation = flags.offTopic ? { decision: "retry", feedback: flags.offTopicReason || "你使用的公式与当前题目条件不匹配，请先回到题目给出的数量和关系。", matchedIdeas: [], coreIssue: "使用了与题型不匹配的公式", nextPrompt: "请先指出题目中的一个已知量或比例关系。", confidence: null } : await model.evaluateAnswer({ task, session, stage: session.stage, kind: "help", answer: body });
       recordKnowledgeReferences(session, evaluation, session.stage, "answer_evaluation");
       session.answers.helpCheck ||= { attempts: [] };
-      session.answers.helpCheck.attempts.push({ text: body.text, evaluation, at: new Date().toISOString() });
+      session.answers.helpCheck.attempts.push({ ...normalizeStudentAnswer(body, { allowEmpty: true }), evaluation, at: new Date().toISOString() });
       if (evaluation.decision === "pass") {
         await prepareJudgment(task, session, model, store);
         finishHelp(session, { studentText: body.text, imageData: body.imageData, reason: body.action === "finish" ? "explicit_button" : "understanding_signal", evaluation });
@@ -456,23 +460,11 @@ async function handleApi(request, env, store, model, url) {
         await store.saveSession(sanitizeSession(session));
         return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
       }
-      const hint = availableHint(task, session);
-      if (!hint) {
-        await store.saveSession(sanitizeSession(session));
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: { ...evaluation, decision: "retry", nextPrompt: "三级提示已用完。请说明具体卡点并提交给老师，或解释一个关键关系来检查理解。" } });
-      }
-      const reply = await model.generateHint({ task, session, studentText: body.text, studentImageData: body.imageData, hint });
-      recordKnowledgeReferences(session, reply, session.stage, "hint_generation");
-      unlockHint(session, hint);
-      if (hint.level === 3) Object.assign(evaluation, { decision: "retry", feedback: "三级提示已给出，请解释一个关键关系来检查理解。", nextPrompt: "如果仍然卡住，请说明具体问题并提交给老师。" });
-      recordHintEvaluation(session, hint.level, evaluation);
-      session.answers[`hint${hint.level}`] = { ...session.answers[`hint${hint.level}`], at: new Date().toISOString(), student: { ...body.text ? { text: body.text } : {}, ...body.imageData ? { image: { provided: true } } : {} }, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } };
-      advanceHelpOptions(task, session);
-      if (flags.directAnswerRequest) session.riskCounts.directAnswerRequests += 1;
-      if (reply.blocked) session.riskCounts.blockedLeaks += 1;
-      if (flags.irrelevant) session.riskCounts.irrelevantInputs += 1;
+      const hintStage = session.stage;
+      const result = await requestPointHint({ task, session, body: { text: body.text, imageData: body.imageData }, model, evaluation });
+      recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
       await store.saveSession(sanitizeSession(session));
-      return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } });
+      return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.publicReply ? { reply: result.publicReply } : {}) });
     });
   }
   if (match[2] === "judgment") {
@@ -484,20 +476,34 @@ async function handleApi(request, env, store, model, url) {
     recordKnowledgeReferences(session, evaluation, STAGES.JUDGMENT, "answer_evaluation");
     submitJudgment(session, input, evaluation);
     const storedEvaluation = session.answers.judgment.evaluation;
-    if (session.stage === STAGES.TRANSFER) {
-      if (storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
-      await prepareTransfer(task, session, model, store);
-    }
-    await store.saveSession(sanitizeSession(session));
+    if (session.stage === STAGES.ERROR_REVIEW && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
+    await store.saveSession(sanitizeSession(session), { expectedUpdatedAt });
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
+  }
+  if (match[2] === "error-review") {
+    if (body.action === "suggest") {
+      assertStage(session, STAGES.ERROR_REVIEW);
+      const suggestion = await model.suggestErrorCause({ task, session });
+      return json(200, { suggestion });
+    }
+    if (session.stage === STAGES.TRANSFER && session.answers.errorReview && session.transferTask) {
+      return json(200, { session: publicSession(session), task: await publicTask(task, session, store) });
+    }
+    submitErrorReview(session, body);
+    const generated = await model.generateTransferTask({ task, session });
+    session.transferTask = generated.transferTask;
+    recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
+    await store.saveSession(sanitizeSession(session), { expectedUpdatedAt });
+    return json(200, { session: publicSession(session), task: await publicTask(task, session, store) });
   }
   if (match[2] === "transfer") {
     assertStage(session, STAGES.TRANSFER);
-    const selected = resolveStageChoice(task.transferTask?.stepChoice, body.stepOptionId);
-    submitTransfer(session, { answer: selected.text }, selected.evaluation);
+    const { input, evaluation } = await evaluateTransferAnswer({ task, session, body, model });
+    recordKnowledgeReferences(session, evaluation, STAGES.TRANSFER, "answer_evaluation");
+    submitTransfer(session, input, evaluation);
     const storedEvaluation = session.answers.transfer.evaluation;
     if (session.stage === STAGES.REFLECTION && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.transferTask.referenceProof || task.transferTask.answerOutline);
-    await store.saveSession(sanitizeSession(session));
+    await store.saveSession(sanitizeSession(session), { expectedUpdatedAt });
     return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
   }
   if (match[2] === "reflection") {
@@ -510,7 +516,7 @@ async function handleApi(request, env, store, model, url) {
     }
     submitReflection(session, body);
     const summary = {
-      title: "本轮五步学习已完成",
+      title: "本轮流程已完成",
       message: "已保存本次学习记录。完成流程不等同于独立掌握。",
       selfWork: body.selfWork || "",
       aiHelp: body.aiHelp || "",
@@ -549,17 +555,10 @@ async function prepareJudgment(task, session, model, store) {
   return generated.judgmentCard;
 }
 
-async function prepareTransfer(task, session, model, store, { resume = false } = {}) {
+async function restoreLegacyTransfer(task, session, model, store) {
   const generated = await model.generateTransferTask({ task, session });
-  if (resume) {
-    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(task.updatedAt) || 0) + 1)).toISOString();
-    return store.saveTask({ ...task, transferTask: generated.transferTask, updatedAt }, { expectedUpdatedAt: task.updatedAt ?? null });
-  }
-  recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
-  task.transferTask = generated.transferTask;
-  task.updatedAt = new Date().toISOString();
-  await store.saveTask(task);
-  return generated.transferTask;
+  const updatedAt = new Date(Math.max(Date.now(), (Date.parse(task.updatedAt) || 0) + 1)).toISOString();
+  return store.saveTask({ ...task, transferTask: generated.transferTask, updatedAt }, { expectedUpdatedAt: task.updatedAt ?? null });
 }
 
 function appendExplanation(evaluation, explanation) {
@@ -582,7 +581,7 @@ function canonicalAssetPath(pathname) {
 
 function isAllowedAsset(pathname) {
   const canonical = canonicalAssetPath(pathname);
-  return canonical === "/" || ["/index.html", "/app.js", "/styles.css", "/teacher", "/teacher.js", "/vendor/katex.min.css", "/vendor/katex.min.js", "/vendor/auto-render.min.js"].includes(canonical)
+  return canonical === "/" || ["/index.html", "/app.js", "/theme.js", "/styles.css", "/teacher", "/teacher.js", "/vendor/katex.min.css", "/vendor/katex.min.js", "/vendor/auto-render.min.js"].includes(canonical)
     || /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname)
     || /^\/vendor\/fonts\/[A-Za-z0-9_.-]+$/.test(pathname);
 }

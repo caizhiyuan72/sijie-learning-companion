@@ -2,6 +2,7 @@ const STAGE_LABELS = Object.freeze({
   initial_thinking: "先思",
   help: "求助",
   judgment: "判别",
+  error_review: "找错因",
   transfer: "迁移",
   reflection: "反思",
   completed: "已完成"
@@ -66,6 +67,7 @@ function stageKey(value) {
   if (/help|hint|求助/u.test(raw)) return "help";
   if (/initial|先思/u.test(raw)) return "initial_thinking";
   if (/judgment|判别/u.test(raw)) return "judgment";
+  if (/error_review|错因/u.test(raw)) return "error_review";
   if (/transfer|迁移/u.test(raw)) return "transfer";
   if (/reflection|反思/u.test(raw)) return "reflection";
   if (/completed|complete|已完成/u.test(raw)) return "completed";
@@ -182,8 +184,9 @@ function evaluationMarkup(evaluation) {
   const decision = text(evaluation.decision);
   const feedback = text(evaluation.feedback);
   const nextPrompt = text(evaluation.nextPrompt);
+  const basis = text(evaluation.writtenEvidence?.quote);
   if (!decision && !feedback && !nextPrompt) return "";
-  return `<div class="teacher-evaluation">${decision ? `<small>记录结果：${escapeHtml(decisionLabel(decision))}</small>` : ""}${feedback ? `<p>${escapeHtml(feedback)}</p>` : ""}${nextPrompt ? `<p><strong>下一步追问：</strong>${escapeHtml(nextPrompt)}</p>` : ""}</div>`;
+  return `<div class="teacher-evaluation">${decision ? `<small>记录结果：${escapeHtml(decisionLabel(decision))}</small>` : ""}${basis ? `<p><strong>${evaluation.writtenEvidence.source === "image" ? "采用的手写依据" : "采用的文字依据"}</strong> ${escapeHtml(basis)}</p>` : ""}${feedback ? `<p>${escapeHtml(feedback)}</p>` : ""}${nextPrompt ? `<p><strong>下一步追问：</strong>${escapeHtml(nextPrompt)}</p>` : ""}</div>`;
 }
 
 function stageAnswerMarkup(answer, { label, empty = "暂未记录" } = {}) {
@@ -238,6 +241,8 @@ function learningOutcome(summary) {
   const labels = {
     independent_pass: "独立通过",
     independent: "独立通过",
+    retry_passed: "反馈后通过",
+    recorded: "已有作答记录",
     recognized: "点选正确",
     passed_independently: "独立通过",
     independent_completed: "独立通过",
@@ -257,7 +262,7 @@ function learningOutcome(summary) {
   const needsTeacherReview = raw.needsTeacherReview === true || review.needsTeacherReview === true;
   const isIndependentStatus = ["independent_pass", "independent", "passed_independently", "independent_completed"].includes(status);
   const isAssisted = ["assisted_continue", "assisted", "helped"].includes(status);
-  const tone = isIndependentStatus && !needsTeacherReview ? "independent" : isAssisted ? "assisted" : "review";
+  const tone = isIndependentStatus && !needsTeacherReview ? "independent" : isAssisted || status === "retry_passed" ? "assisted" : "review";
   const displayStatus = isIndependentStatus && needsTeacherReview ? "review_required" : status;
   const stages = Array.isArray(raw.stages) ? raw.stages.map(stage => {
     const source = stage && typeof stage === "object" ? stage : {};
@@ -265,6 +270,8 @@ function learningOutcome(summary) {
     const stageStatus = text(source.status).toLowerCase().replace(/[\s-]+/g, "_");
     const stageLabels = {
       independent: "独立通过",
+      retry_passed: "反馈后通过",
+      recorded: "已记录",
       recognized: "点选正确",
       assisted: "辅助继续",
       pending: "尚未验证",
@@ -274,7 +281,7 @@ function learningOutcome(summary) {
     };
     return {
       label: text(source.label, STAGE_LABELS[key] || key || "未标记阶段"),
-      statusLabel: stageLabels[stageStatus] || "尚未验证",
+      statusLabel: stageStatus === "review_required" ? stageLabels[stageStatus] : text(source.statusLabel, stageLabels[stageStatus] || "尚未验证"),
       reason: stageStatus === "review_required" || /(?:复核|审核|人工判断)/u.test(text(source.reason)) ? "" : text(source.reason)
     };
   }).filter(item => item.label) : [];
@@ -291,7 +298,7 @@ function learningOutcome(summary) {
 function learningOutcomeMarkup(summary) {
   const outcome = learningOutcome(summary);
   const stagesMarkup = outcome.stages.length
-    ? `<div class="teacher-status-list"><div><span>五阶段核验</span><strong>过程证据</strong></div>${outcome.stages.map(stage => `<div><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.statusLabel)}${stage.reason ? `<small>${escapeHtml(stage.reason)}</small>` : ""}</strong></div>`).join("")}</div>`
+    ? `<div class="teacher-status-list"><div><span>各阶段记录</span><strong>过程证据</strong></div>${outcome.stages.map(stage => `<div><span>${escapeHtml(stage.label)}</span><strong>${escapeHtml(stage.statusLabel)}${stage.reason ? `<small>${escapeHtml(stage.reason)}</small>` : ""}</strong></div>`).join("")}</div>`
     : "";
   return `<section class="teacher-evidence teacher-outcome is-${outcome.tone}"><h4>学习结果标记（不等同掌握）</h4><p><strong>${escapeHtml(outcome.label)}</strong></p>${outcome.reason ? `<p>${escapeHtml(outcome.reason)}</p>` : ""}${stagesMarkup}</section>`;
 }
@@ -391,7 +398,8 @@ function cardMarkup(summary, index) {
       ${learningOutcomeMarkup(summary)}
       <section class="teacher-evidence"><h4>帮助状态</h4>${helpStatusMarkup(summary.helpStatus)}</section>
       <section class="teacher-evidence"><h4>判别理由</h4>${stageAnswerMarkup(summary.judgment, { label: "判别时学生理由" })}</section>
-      <section class="teacher-evidence"><h4>迁移作答</h4>${stageAnswerMarkup(summary.transfer, { label: "学生的迁移作答" })}</section>
+      ${summary.errorReview ? `<section class="teacher-evidence"><h4>找错因并改正</h4>${focusNoteMarkup("学生确认", summary.errorReview.causeLabel)}${focusNoteMarkup("原来的一步", summary.errorReview.originalStep)}${focusNoteMarkup("学生写的修正", summary.errorReview.correction)}</section>` : ""}
+      <section class="teacher-evidence"><h4>迁移作答</h4>${focusNoteMarkup("本次迁移题", summary.transferQuestion)}${stageAnswerMarkup(summary.transfer, { label: "学生的迁移作答" })}</section>
       <section class="teacher-evidence"><h4>反思记录</h4>${reflectionMarkup(summary.reflection)}</section>
       ${referenceMarkup}
     </div></details>

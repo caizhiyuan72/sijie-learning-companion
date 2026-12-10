@@ -1,4 +1,4 @@
-import { advanceHelpOptions, resolveHelpSelection } from "./lib/help-options.mjs";
+import { resolveHelpSelection } from "./lib/help-options.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "./lib/help-request.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { summarizeSession } from "./lib/teacher-summary.mjs";
@@ -20,6 +20,7 @@ import { FileStore } from "./lib/store.mjs";
 import { DeepSeekClient } from "./lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "./lib/task-schema.mjs";
 import { resolveStageChoice } from "./lib/stage-choice.mjs";
+import { evaluateTransferAnswer } from "./lib/transfer-answer.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "./lib/guardrails.mjs";
 import {
   STAGES,
@@ -27,17 +28,16 @@ import {
   requestAssistance,
   StageError,
   applyInitialEvaluation,
-  availableHint,
   createSession,
   normalizeUsername,
+  normalizeStudentAnswer,
   finishHelp,
-  recordHintEvaluation,
   sanitizeSession,
   submitInitial,
   submitJudgment,
+  submitErrorReview,
   submitReflection,
-  submitTransfer,
-  unlockHint
+  submitTransfer
 } from "./lib/state-machine.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -161,6 +161,7 @@ function studentBody(body = {}) {
     selectedStuckPointId: body.selectedStuckPointId,
     known: cleanText(body.known || body.knownFacts || body.givens),
     goal: cleanText(body.goal || body.proofGoal || body.target),
+    firstIdea: cleanText(body.firstIdea),
     text: cleanText(body.text || body.answer || body.reason),
     answer: cleanText(body.answer || body.text),
     reason: cleanText(body.reason || body.text),
@@ -174,6 +175,7 @@ function publicSession(session, { includeKnowledge = false } = {}) {
   const safe = sanitizeSession(session, { includeUsername: false });
   delete safe.whaleHelp;
   delete safe.adaptiveHelp;
+  delete safe.transferTask;
   safe.learningOutcome = summarizeLearningOutcome(session, { publicView: true });
   if (session.taskReview) safe.taskReview = publicTaskReview(session.taskReview);
   const references = Array.isArray(safe.knowledgeReferences) ? safe.knowledgeReferences : [];
@@ -266,8 +268,8 @@ async function requireTask(session) {
   return task;
 }
 
-async function saveSession(session) {
-  await store.saveSession(sanitizeSession(session));
+async function saveSession(session, options) {
+  await store.saveSession(sanitizeSession(session), options);
 }
 
 async function record(session, type, data = {}) {
@@ -335,15 +337,6 @@ async function prepareJudgment(task, session) {
   task.updatedAt = new Date().toISOString();
   await store.saveTask(task);
   return generated.judgmentCard;
-}
-
-async function prepareTransfer(task, session) {
-  const generated = await model.generateTransferTask({ task, session });
-  recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
-  task.transferTask = generated.transferTask;
-  task.updatedAt = new Date().toISOString();
-  await store.saveTask(task);
-  return generated.transferTask;
 }
 
 function appendExplanation(evaluation, explanation) {
@@ -523,7 +516,7 @@ async function handleApi(req, res, url) {
     }
     let generated;
     try {
-      generated = await model.generateTask({ analysis, imageData: body.imageData || null });
+      generated = await model.generateTask({ analysis, imageData: body.imageData || null, deferActivities: true });
     } catch (error) {
       markModelError(error, "task_generation", req);
       const retryableModelErrors = new Set([
@@ -564,10 +557,12 @@ async function handleApi(req, res, url) {
     });
   }
 
-  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|transfer|reflection))?$/);
+  const match = url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(initial|help|judgment|error-review|transfer|reflection))?$/);
   if (match) {
     const session = await requireSession(match[1]);
-    const task = await requireTask(session);
+    const storedTask = await requireTask(session);
+    const task = session.transferTask ? { ...storedTask, transferTask: session.transferTask } : storedTask;
+    const expectedUpdatedAt = session.updatedAt ?? null;
     if (req.method === "GET" && !match[2]) {
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), events: await store.events(session.id) });
     }
@@ -609,8 +604,8 @@ async function handleApi(req, res, url) {
           catch (error) { throw error.name === "DeepSeekError" ? markModelError(error, "hint_generation", req) : error; }
           recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
           await saveSession(session);
-          if (result.hintLevel) await record(session, "hint_delivered", { hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: Boolean(result.reply?.blocked) });
-          return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.reply ? { reply: { action: result.reply.action, message: result.reply.message, blocked: Boolean(result.reply.blocked) } } : {}) });
+          if (result.hintLevel) await record(session, "hint_delivered", { hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: result.publicReply.blocked });
+          return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.publicReply ? { reply: result.publicReply } : {}) });
         }
         if (body.action === "teacher") {
           if (body.imageData) parseImageData(body.imageData);
@@ -650,7 +645,7 @@ async function handleApi(req, res, url) {
           : await model.evaluateAnswer({ task, session, stage: session.stage, kind: "help", answer: body });
         recordKnowledgeReferences(session, evaluation, session.stage, "answer_evaluation");
         session.answers.helpCheck ||= { attempts: [] };
-        session.answers.helpCheck.attempts.push({ text: body.text, evaluation, at: new Date().toISOString() });
+        session.answers.helpCheck.attempts.push({ ...normalizeStudentAnswer(body, { allowEmpty: true }), evaluation, at: new Date().toISOString() });
         if (evaluation.decision === "pass") {
           await prepareJudgment(task, session);
           finishHelp(session, { studentText: body.text, imageData: body.imageData, reason: body.action === "finish" ? "explicit_button" : "understanding_signal", evaluation });
@@ -668,35 +663,17 @@ async function handleApi(req, res, url) {
           return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
         }
 
-        const hint = availableHint(task, session);
-        if (!hint) {
-          await saveSession(session);
-          return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: { ...evaluation, decision: "retry", nextPrompt: "三级提示已用完。请说明具体卡点并提交给老师，或解释一个关键关系来检查理解。" } });
-        }
-
-        let reply;
+        const hintStage = session.stage;
+        let result;
         try {
-          reply = await model.generateHint({ task, session, studentText: body.text, studentImageData: body.imageData, hint });
+          result = await requestPointHint({ task, session, body: { text: body.text, imageData: body.imageData }, model, evaluation });
         } catch (error) {
           throw markModelError(error, "hint_generation", req);
         }
-        recordKnowledgeReferences(session, reply, session.stage, "hint_generation");
-        unlockHint(session, hint);
-        if (hint.level === 3) Object.assign(evaluation, { decision: "retry", feedback: "三级提示已给出，请解释一个关键关系来检查理解。", nextPrompt: "如果仍然卡住，请说明具体问题并提交给老师。" });
-        recordHintEvaluation(session, hint.level, evaluation);
-        session.answers[`hint${hint.level}`] = {
-          ...session.answers[`hint${hint.level}`],
-          at: new Date().toISOString(),
-          student: { ...(body.text ? { text: body.text } : {}), ...(body.imageData ? { image: { provided: true } } : {}) },
-          reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) }
-        };
-        advanceHelpOptions(task, session);
-        if (flags.directAnswerRequest) session.riskCounts.directAnswerRequests += 1;
-        if (reply.blocked) session.riskCounts.blockedLeaks += 1;
-        if (flags.irrelevant) session.riskCounts.irrelevantInputs += 1;
+        recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
         await saveSession(session);
-        await record(session, "hint_delivered", { hintLevel: hint.level, decision: evaluation.decision, blocked: Boolean(reply.blocked) });
-        return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } });
+        if (result.hintLevel) await record(session, "hint_delivered", { hintLevel: result.hintLevel, decision: result.evaluation.decision, blocked: result.publicReply.blocked });
+        return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.publicReply ? { reply: result.publicReply } : {}) });
       });
     }
 
@@ -712,20 +689,33 @@ async function handleApi(req, res, url) {
       recordKnowledgeReferences(session, evaluation, STAGES.JUDGMENT, "answer_evaluation");
       submitJudgment(session, input, evaluation);
       const storedEvaluation = session.answers.judgment.evaluation;
-      if (session.stage === STAGES.TRANSFER) {
-        if (storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
-        await prepareTransfer(task, session);
-      }
-      await saveSession(session);
+      if (session.stage === STAGES.ERROR_REVIEW && storedEvaluation.decision === "assisted") appendExplanation(storedEvaluation, task.judgmentCard.reason);
+      await saveSession(session, { expectedUpdatedAt });
       await record(session, "judgment_evaluated", { decision: storedEvaluation.decision, attempt: session.attemptCounts.judgment });
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
     }
 
+    if (match[2] === "error-review") {
+      if (body.action === "suggest") {
+        assertStage(session, STAGES.ERROR_REVIEW);
+        const suggestion = await model.suggestErrorCause({ task, session }).catch(error => { throw markModelError(error, "error_review", req); });
+        return send(res, 200, { suggestion });
+      }
+      if (session.stage === STAGES.TRANSFER && session.answers.errorReview && session.transferTask) {
+        return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store) });
+      }
+      submitErrorReview(session, body);
+      const generated = await model.generateTransferTask({ task, session }).catch(error => { throw markModelError(error, "transfer_generation", req); });
+      session.transferTask = generated.transferTask;
+      recordKnowledgeReferences(session, generated, STAGES.TRANSFER, "transfer_generation");
+      await saveSession(session, { expectedUpdatedAt });
+      await record(session, "error_review_recorded", { cause: session.answers.errorReview.cause });
+      return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store) });
+    }
+
     if (match[2] === "transfer") {
       assertStage(session, STAGES.TRANSFER);
-      const selected = task.transferTask?.stepChoice || body.stepOptionId !== undefined ? resolveStageChoice(task.transferTask?.stepChoice, body.stepOptionId) : null;
-      const input = selected ? { answer: selected.text } : body;
-      const evaluation = selected?.evaluation || await model.evaluateAnswer({ task, session, stage: STAGES.TRANSFER, kind: "transfer", answer: body })
+      const { input, evaluation } = await evaluateTransferAnswer({ task, session, body, model })
         .catch(error => { throw markModelError(error, "answer_evaluation", req); });
       recordKnowledgeReferences(session, evaluation, STAGES.TRANSFER, "answer_evaluation");
       submitTransfer(session, input, evaluation);
@@ -733,7 +723,7 @@ async function handleApi(req, res, url) {
       if (session.stage === STAGES.REFLECTION && storedEvaluation.decision === "assisted") {
         appendExplanation(storedEvaluation, task.transferTask.referenceProof || task.transferTask.answerOutline);
       }
-      await saveSession(session);
+      await saveSession(session, { expectedUpdatedAt });
       await record(session, "transfer_evaluated", { decision: storedEvaluation.decision, attempt: session.attemptCounts.transfer });
       return send(res, 200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: storedEvaluation });
     }
@@ -792,7 +782,7 @@ createServer(async (req, res) => {
       "/vendor/auto-render.min.js": join(root, "node_modules/katex/dist/contrib/auto-render.min.js")
     };
     const relative = url.pathname === "/" ? "index.html" : ["/teacher", "/teacher/"].includes(url.pathname) ? "teacher.html" : url.pathname.slice(1);
-    const publicFile = ["index.html", "app.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
+    const publicFile = ["index.html", "app.js", "theme.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
       || /^assets\/[A-Za-z0-9_.-]+$/.test(relative)
       || /^vendor\/fonts\/[A-Za-z0-9_.-]+$/.test(relative);
     if (!publicFile && !vendor[url.pathname] && !url.pathname.startsWith("/runtime-uploads/")) return send(res, 404, "Not found", "text/plain; charset=utf-8");

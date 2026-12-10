@@ -11,7 +11,7 @@ await mkdir(publicDir, { recursive: true });
 
 // Keep the Worker asset bundle deliberately allow-listed. In particular, do
 // not copy server.mjs, lib/, data/, .env, tests/, or evaluation artifacts.
-for (const file of ["index.html", "app.js", "styles.css", "teacher.html", "teacher.js"]) {
+for (const file of ["index.html", "app.js", "theme.js", "styles.css", "teacher.html", "teacher.js"]) {
   await cp(join(appDir, file), join(publicDir, file));
 }
 await cp(join(appDir, "assets"), join(publicDir, "assets"), { recursive: true });
