@@ -782,7 +782,7 @@ createServer(async (req, res) => {
       "/vendor/auto-render.min.js": join(root, "node_modules/katex/dist/contrib/auto-render.min.js")
     };
     const relative = url.pathname === "/" ? "index.html" : ["/teacher", "/teacher/"].includes(url.pathname) ? "teacher.html" : url.pathname.slice(1);
-    const publicFile = ["index.html", "app.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
+    const publicFile = ["index.html", "app.js", "theme.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
       || /^assets\/[A-Za-z0-9_.-]+$/.test(relative)
       || /^vendor\/fonts\/[A-Za-z0-9_.-]+$/.test(relative);
     if (!publicFile && !vendor[url.pathname] && !url.pathname.startsWith("/runtime-uploads/")) return send(res, 404, "Not found", "text/plain; charset=utf-8");

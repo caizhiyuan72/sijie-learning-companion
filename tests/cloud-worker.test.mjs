@@ -101,12 +101,13 @@ async function call(worker, env, path, init = {}) {
   return { response, payload };
 }
 
-test("Cloud Worker serves teacher HTML aliases through the ASSETS canonical route", async () => {
+test("Cloud Worker serves teacher HTML aliases and the shared theme script", async () => {
   const requested = [];
   const assets = {
     async fetch(request) {
       const pathname = new URL(request.url).pathname;
       requested.push(pathname);
+      if (pathname === "/theme.js") return new Response("document.documentElement.dataset.theme = 'dark';", { headers: { "content-type": "text/javascript" } });
       return pathname === "/teacher"
         ? new Response("<!doctype html><title>教师看板</title>", { status: 200, headers: { "content-type": "text/html" } })
         : new Response("Not found", { status: 404 });
@@ -118,7 +119,10 @@ test("Cloud Worker serves teacher HTML aliases through the ASSETS canonical rout
     assert.equal(response.status, 200, path);
     assert.match(await response.text(), /教师看板/u);
   }
-  assert.deepEqual(requested, ["/teacher", "/teacher", "/teacher"]);
+  const theme = await worker.fetch(new Request("https://sijie.example.test/theme.js?v=20261210-atelier"), env);
+  assert.equal(theme.status, 200);
+  assert.match(theme.headers.get("content-type"), /javascript/u);
+  assert.deepEqual(requested, ["/teacher", "/teacher", "/teacher", "/theme.js"]);
 });
 
 test("Cloud Worker API covers recognition, session steps and teacher authentication", async () => {

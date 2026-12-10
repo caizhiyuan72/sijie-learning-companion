@@ -73,18 +73,18 @@ function json(route, payload, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(payload) });
 }
 
-async function installApiMocks(page, { completed = true } = {}) {
+async function installApiMocks(page, { completed = true, problem = task } = {}) {
   await page.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.pathname === "/api/status") return json(route, { configured: true, available: true, model: "mobile-qa" });
     if (url.pathname === "/api/problem/analyze") {
-      return json(route, { draftId: "draft-mobile-qa", draft: { ...task, known: "2x=4" }, decision: "pass", confidence: 0.95 });
+      return json(route, { draftId: "draft-mobile-qa", draft: { ...problem, known: "2x=4" }, decision: "pass", confidence: 0.95 });
     }
     if (url.pathname === "/api/session" && request.method() === "POST") {
       return json(route, {
         session: { id: "session-mobile-qa", stage: completed ? "completed" : "initial_thinking", answers: {} },
-        task,
+        task: problem,
         learningOutcome: {
           flowCompleted: true,
           status: "review_required",
@@ -198,7 +198,27 @@ async function main() {
 
     const draftContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const draftPage = await draftContext.newPage();
-    await installApiMocks(draftPage, { completed: false });
+    await installApiMocks(draftPage, {
+      completed: false,
+      problem: {
+        ...task,
+        problemText: [
+          "班级要准备一场数学主题活动，计划将同样多的卡片分给两个小组。",
+          "活动安排",
+          "一、每组领取一个密封的纸盒。",
+          "二、两个纸盒里装的卡片一样多。",
+          "三、两个小组打开纸盒后，把全部卡片摆在桌上。",
+          "四、老师数了桌上的卡片，发现一共有四张。",
+          "作答要求",
+          "一、设每盒有 x 张卡片。",
+          "二、用含 x 的式子表示两个小组拿到的卡片总数。",
+          "三、结合老师数出的张数，写出等量关系。",
+          "四、解方程并说明答案代表什么。",
+          "五、把答案代回等式，检查等式两边是否相等。",
+          "六、用一句话说明等式的左边与右边各表示什么。"
+        ].join("\n\n")
+      }
+    });
     await draftPage.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: "networkidle" });
     await draftPage.fill("#problemTextInput", "2x=4");
     await draftPage.click("#problemForm button[type=submit]");
@@ -245,11 +265,13 @@ async function main() {
     await desktopPage.click("#draftForm button[type=submit]");
     await desktopPage.waitForSelector("#studentContent .completed-card");
     const desktopRects = await desktopPage.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: "instant" });
       const taskRect = document.querySelector(".task-panel")?.getBoundingClientRect();
       const workspaceRect = document.querySelector(".workspace")?.getBoundingClientRect();
       return { taskRect, workspaceRect, overflow: document.body.scrollWidth > innerWidth };
     });
     assert.ok(desktopRects.taskRect && desktopRects.workspaceRect && Math.abs(desktopRects.taskRect.y - desktopRects.workspaceRect.y) < 2, "桌面题目栏和作答栏应在同一行");
+    assert.ok(desktopRects.taskRect.right <= desktopRects.workspaceRect.left, "桌面双栏不能重叠");
     assert.equal(desktopRects.overflow, false, "桌面不应出现横向溢出");
     console.log("✓ 桌面题目栏与五阶段作答栏保持双栏同一行");
     await desktopContext.close();

@@ -5,18 +5,23 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="description" content="思阶——把独立思考写进AI学习流程的初中数学智能学伴。">
   <title>思阶｜初中数学学习</title>
+  <script src="/theme.js?v=20261210-atelier"></script>
   <link rel="modulepreload" href="/app.js?v=20261210-error-review">
   <link rel="stylesheet" href="/vendor/katex.min.css">
-  <link rel="stylesheet" href="/styles.css?v=20261118-usernames">
+  <link rel="stylesheet" href="/styles.css?v=20261210-atelier">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
   <header class="topbar">
     <a class="brand" href="#main" aria-label="思阶首页">
       <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" role="img"><path d="M6 23h6v-5h6v-5h6V7h3v19H6z"/><path d="m8 12 5-5 4 3 7-6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-      <strong>思阶</strong>
+      <span><strong>思阶</strong><small>防认知外包的初中数学智能学伴</small></span>
     </a>
     <div class="topbar-actions">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="深色模式" aria-pressed="false" title="切换显示主题">
+        <svg class="theme-moon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <svg class="theme-sun" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+      </button>
       <a class="teacher-link" href="/teacher">教师看板</a>
       <div class="status-pill" id="apiStatus" role="status" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span>正在检查 AI 服务</span></div>
     </div>

@@ -581,7 +581,7 @@ function canonicalAssetPath(pathname) {
 
 function isAllowedAsset(pathname) {
   const canonical = canonicalAssetPath(pathname);
-  return canonical === "/" || ["/index.html", "/app.js", "/styles.css", "/teacher", "/teacher.js", "/vendor/katex.min.css", "/vendor/katex.min.js", "/vendor/auto-render.min.js"].includes(canonical)
+  return canonical === "/" || ["/index.html", "/app.js", "/theme.js", "/styles.css", "/teacher", "/teacher.js", "/vendor/katex.min.css", "/vendor/katex.min.js", "/vendor/auto-render.min.js"].includes(canonical)
     || /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname)
     || /^\/vendor\/fonts\/[A-Za-z0-9_.-]+$/.test(pathname);
 }
