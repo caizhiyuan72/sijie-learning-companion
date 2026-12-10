@@ -147,7 +147,7 @@ async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = 
     if (url.pathname.endsWith("/judgment")) {
       return json(route, {
         session: { id: "session-ui-qa", stage: judgmentRetry ? "judgment" : writtenTransfer ? "error_review" : "transfer", answers: { initial }, completedHints: [] },
-        task: { ...task, errorReviewCauses: [{ id: "reasoning", label: "推理漏了一步" }] },
+        task: { ...task, errorReviewCauses: [{ id: "reasoning", label: "推理漏了一步" }, { id: "other", label: "其他原因（自己填写）" }] },
         evaluation: { decision: judgmentRetry ? "retry" : "pass", feedback: judgmentRetry ? "请再核对等式两边的同一运算。" : "判断已记录。", nextPrompt: "写出同一运算。" }
       });
     }
@@ -158,8 +158,14 @@ async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = 
         return json(route, { suggestion: { cause: "reasoning", causeLabel: "推理漏了一步", evidence: "只处理了左边", sourceId: "r1", sourceLabel: "先思" } });
       }
       assert.equal(body.originalStep, undefined);
-      assert.deepEqual(body.evidence, { sourceId: "r1", evidence: "只处理了左边" });
-      if (body.correction === "我懂了") return json(route, { error: "请说明实际改了什么。", code: "REPAIR_NEEDS_EVIDENCE" }, 422);
+      if (body.cause === "reasoning") {
+        assert.deepEqual(body.evidence, { sourceId: "r1", evidence: "只处理了左边" });
+        assert.equal(body.customCause, undefined);
+        return json(route, { error: "请说明实际改了什么。", code: "REPAIR_NEEDS_EVIDENCE" }, 422);
+      }
+      assert.equal(body.cause, "other");
+      assert.equal(body.customCause, "看到字母就不知道从哪里开始。");
+      assert.equal(body.evidence, undefined);
       if (++reviewAttempts === 1) return json(route, { error: "生成暂时失败", retryable: true }, 502);
       return json(route, {
         session: { id: "session-ui-qa", stage: "transfer", answers: { errorReview: body }, completedHints: [] },
@@ -305,6 +311,8 @@ async function main() {
       await page.fill("#judgment-answer-text", "等式两边同时除以2。");
       await page.click("#judgmentForm button[type=submit]");
       await page.waitForSelector("#suggestErrorCause");
+      assert.equal(await page.locator("#stageTitle").textContent(), "探因");
+      assert.equal(await page.locator("#suggestErrorCause").textContent(), "请 AI 引导我探寻我不会做这道题的原因");
       assert.equal(await page.locator("#reviewOriginalStep").count(), 0);
       await page.click("#suggestErrorCause");
       await page.waitForSelector("#reviewSuggestion");
@@ -317,9 +325,28 @@ async function main() {
       await page.click("#errorReviewForm button[type=submit]");
       await page.waitForSelector("#errorReviewForm .request-error");
       assert.equal(await page.locator("#reviewCorrection").inputValue(), "我懂了");
+      assert.equal(await page.locator("#reviewCustomCause").isVisible(), false);
+      await page.selectOption("#reviewCause", "other");
+      await page.waitForSelector("#reviewCustomCause");
+      const requestsBeforeEmptyCause = calls.length;
+      await page.click("#errorReviewForm button[type=submit]");
+      assert.match(await page.locator("#toast").innerText(), /请写出你找到的原因/u);
+      assert.equal(calls.length, requestsBeforeEmptyCause);
+      const customCause = "看到字母就不知道从哪里开始。";
+      await page.fill("#reviewCustomCause", customCause);
+      await page.selectOption("#reviewCause", "reasoning");
+      assert.equal(await page.locator("#reviewCustomCause").isVisible(), false);
+      await page.selectOption("#reviewCause", "other");
+      const suggestionResponse = page.waitForResponse(response => response.url().endsWith("/error-review"));
+      await page.click("#suggestErrorCause");
+      await suggestionResponse;
+      await page.waitForFunction(() => !document.querySelector("#suggestErrorCause").disabled);
+      assert.equal(await page.locator("#reviewCause").inputValue(), "other");
+      assert.equal(await page.locator("#reviewCustomCause").inputValue(), customCause);
       await page.fill("#reviewCorrection", "等式两边一起除以2。");
       await page.click("#errorReviewForm button[type=submit]");
       await page.waitForSelector("#errorReviewForm .request-error");
+      assert.equal(await page.locator("#reviewCustomCause").inputValue(), customCause);
       assert.equal(await page.locator("#reviewCorrection").inputValue(), "等式两边一起除以2。");
       await page.click("#errorReviewForm .retry-button");
       await page.waitForSelector("#transfer-answer-text");
@@ -332,7 +359,7 @@ async function main() {
       const submitted = calls.find(call => call.path.endsWith("/transfer"));
       assert.equal(submitted.body.answer, "两边除以3，得x＋2＝6。");
       assert.match(submitted.body.imageData, /^data:image\//u);
-      console.log("✓ 手机错因确认、生成失败后重试及书面迁移图文作答");
+      console.log("✓ 手机探因、自填原因、生成失败后重试及书面迁移图文作答");
       await page.close();
     }
 
