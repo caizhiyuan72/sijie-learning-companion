@@ -153,8 +153,8 @@ function operationFor(body) {
   const text = requestText(body);
   if (text.includes("二次核验器")) return "verify";
   if (text.includes("综合同一题的先思、求助和历次判别记录")) return "error-review";
-  if (text.includes("核对初中生对原题中一处错误的修正")) return "repair-check";
-  if (text.includes("你是初中数学迁移题生成器") && text.includes("给一题短作答题")) return "written-transfer-generation";
+  if (text.includes("核对学生对原题中一处错误的修正")) return "repair-check";
+  if (text.includes("数学迁移题生成器") && text.includes("给一题短作答题")) return "written-transfer-generation";
   if (hasMarker(text, "BLURRY_IMAGE")) return "analyze-blurry";
   if (hasMarker(text, "NON_GEOMETRY")) return "analyze-nongeometry";
   if (hasMarker(text, "GENERAL_MATH") && text.includes("学生补充文字")) return "analyze-general-math";

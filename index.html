@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="description" content="思阶——把独立思考写进AI学习流程的初中数学智能学伴。">
-  <title>思阶｜初中数学学习</title>
+  <meta name="description" content="思阶——把独立思考写进AI学习流程的初高中数学智能学伴。">
+  <title>思阶｜初高中数学学习</title>
   <script src="/theme.js?v=20261210-atelier"></script>
-  <link rel="modulepreload" href="/app.js?v=20261210-error-review">
+  <link rel="modulepreload" href="/app.js?v=20261210-high-school-resume">
   <link rel="stylesheet" href="/vendor/katex.min.css">
   <link rel="stylesheet" href="/styles.css?v=20261210-atelier">
 </head>
@@ -15,7 +15,7 @@
   <header class="topbar">
     <a class="brand" href="#main" aria-label="思阶首页">
       <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" role="img"><path d="M6 23h6v-5h6v-5h6V7h3v19H6z"/><path d="m8 12 5-5 4 3 7-6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-      <span><strong>思阶</strong><small>防认知外包的初中数学智能学伴</small></span>
+      <span><strong>思阶</strong><small>防认知外包的初高中数学智能学伴</small></span>
     </a>
     <div class="topbar-actions">
       <button class="theme-toggle" id="themeToggle" type="button" aria-label="深色模式" aria-pressed="false" title="切换显示主题">
@@ -42,7 +42,7 @@
                 <strong>还没有题目</strong>
               </div>
               <div id="problemSummary" hidden>
-                <div class="task-meta" id="taskMeta">初中 · 数学题</div>
+                <div class="task-meta" id="taskMeta">数学题</div>
                 <h1 id="taskTitle">等待识别</h1>
                 <p id="taskText" class="task-copy">确认识别稿后，题目会显示在这里。</p>
                 <figure class="diagram-card" id="taskDiagramCard" hidden>
@@ -54,6 +54,7 @@
                   <div class="fact-box" id="taskDiagramFact"><span>图形关系</span><p id="taskDiagramDescription"></p></div>
                 </div>
                 <div class="goal-box" id="learningGoalBox" hidden><span>本题学习目标</span><p id="learningGoal"></p></div>
+                <button class="ghost small-button" id="leaveSession" type="button" hidden>结束本题并换题</button>
               </div>
             </aside>
             <div class="topic-import-slot" id="topicImportContent"></div>
@@ -91,6 +92,6 @@
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/app.js?v=20261210-error-review"></script>
+  <script type="module" src="/app.js?v=20261210-high-school-resume"></script>
 </body>
 </html>
