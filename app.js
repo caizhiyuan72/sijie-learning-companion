@@ -140,7 +140,7 @@ function showRequestError(form, step, error, retry) {
   wrapper.dataset.requestError = "true";
   const requestId = error?.requestId || "未提供";
   const retryable = error?.retryable === true;
-  const stepLabels = { processing: "处理图片", upload: "上传图片", recognition: "题目识别", verification: "结果核验", task_generation: "学习任务生成", hint_generation: "生成提示", answer_evaluation: "作答判定", judgment_generation: "准备判别建议", error_review: "错因复盘", transfer_generation: "准备迁移题", connection: "连接AI服务", server: "服务处理" };
+  const stepLabels = { processing: "处理图片", upload: "上传图片", recognition: "题目识别", verification: "结果核验", task_generation: "学习任务生成", hint_generation: "生成提示", answer_evaluation: "作答判定", judgment_generation: "准备判别建议", error_review: "探因", transfer_generation: "准备迁移题", connection: "连接AI服务", server: "服务处理" };
   const actualStep = stepLabels[error?.step] || step;
   const elapsed = Number.isFinite(Number(error?.elapsedMs)) ? ` · 用时：${escapeHtml(error.elapsedMs)}ms` : "";
   const nextStep = error?.code === "MODEL_INSUFFICIENT_BALANCE"
@@ -758,9 +758,10 @@ function errorReviewTemplate() {
   return `<section class="stage-card error-review-stage">
     ${state.evaluation?.feedback ? `<details class="review-previous"><summary>回看判别反馈</summary>${evaluationCard()}</details>` : ""}
     <form id="errorReviewForm" class="field-stack" novalidate>
-      <button id="suggestErrorCause" class="secondary" type="button">请 AI 帮我判断错因</button>
-      ${suggestion ? `<div id="reviewSuggestion" class="feedback-box" role="status"><strong>AI 建议，等你确认</strong><p>${escapeHtml(suggestion.causeLabel)}${suggestion.evidence ? ` · ${escapeHtml(suggestion.sourceLabel || "作答")}记录「${escapeHtml(suggestion.evidence)}」` : "。已有记录暂不足以确定错因。"}</p></div>` : ""}
-      <label for="reviewCause">我确认的错因<select id="reviewCause" name="cause"><option value="">请选择</option>${causes.map(item => `<option value="${escapeHtml(item.id)}"${draft.cause === item.id ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select></label>
+      <button id="suggestErrorCause" class="secondary" type="button">请 AI 引导我探寻我不会做这道题的原因</button>
+      ${suggestion ? `<div id="reviewSuggestion" class="feedback-box" role="status"><strong>AI 建议，等你确认</strong><p>${escapeHtml(suggestion.causeLabel)}${suggestion.evidence ? ` · ${escapeHtml(suggestion.sourceLabel || "作答")}记录「${escapeHtml(suggestion.evidence)}」` : "。已有记录暂不足以确定原因。"}</p></div>` : ""}
+      <label for="reviewCause">我确认的原因<select id="reviewCause" name="cause"><option value="">请选择</option>${causes.map(item => `<option value="${escapeHtml(item.id)}"${draft.cause === item.id ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select></label>
+      <label id="reviewCustomCauseField" for="reviewCustomCause"${draft.cause === "other" ? "" : " hidden"}>我找到的原因<textarea id="reviewCustomCause" name="customCause" rows="2" maxlength="200" placeholder="用自己的话写出你为什么卡住">${escapeHtml(draft.customCause || "")}</textarea></label>
       <label for="reviewCorrection">我改了哪一步，为什么<textarea id="reviewCorrection" name="correction" rows="2" maxlength="600" placeholder="写一个算式、条件或理由。说不准时可留空">${escapeHtml(draft.correction || "")}</textarea></label>
       <div class="form-actions"><button class="primary" type="submit">确认，开始迁移</button></div>
     </form>
@@ -944,7 +945,7 @@ const OUTCOME_STAGE_LABELS = Object.freeze({
   initial_thinking: "先思",
   help: "求助",
   judgment: "判别",
-  error_review: "找错因",
+  error_review: "探因",
   transfer: "迁移",
   reflection: "反思"
 });
@@ -1193,7 +1194,7 @@ function bindMobileFlow() {
 function renderStudent() {
   updateStepper();
   const stage = canonicalStage(state.session?.stage);
-  const titles = { initial_thinking: "先思：整理题目骨架", help: "求助：让卡点变小", judgment: "判别：核验AI建议", error_review: "找错因并改正", transfer: "迁移：换题试一步", reflection: "反思：把方法带走", completed: "完成：看见自己的推理" };
+  const titles = { initial_thinking: "先思：整理题目骨架", help: "求助：让卡点变小", judgment: "判别：核验AI建议", error_review: "探因", transfer: "迁移：换题试一步", reflection: "反思：把方法带走", completed: "完成：看见自己的推理" };
   $("#stageTitle").textContent = titles[stage] || "先从一道题开始";
   const shell = $("#studentShell");
   shell?.classList.toggle("has-session", Boolean(state.session));
@@ -1517,6 +1518,7 @@ function hasAnswer(answer) {
 function errorReviewAnswer(form) {
   return {
     cause: form.elements.cause.value,
+    customCause: form.elements.customCause.value.trim(),
     correction: form.elements.correction.value.trim()
   };
 }
@@ -1719,21 +1721,24 @@ function bindForms() {
     setBusy(form, true, "正在核验判断…");
     try {
       const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/judgment`, { method: "POST", body: JSON.stringify(payload) });
-      acceptResponse(result); clearAnswerImageIfAdvanced("judgment", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "judgment" ? "已记录判断，再看看AI反馈。" : "判断已记录，可以回看作答并找错因。");
+      acceptResponse(result); clearAnswerImageIfAdvanced("judgment", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "judgment" ? "已记录判断，再看看AI反馈。" : "判断已记录，可以进入探因，回看自己的作答。");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "判别核验", error, () => form.requestSubmit()); }
+  });
+  $("#reviewCause")?.addEventListener("change", event => {
+    $("#reviewCustomCauseField").hidden = event.currentTarget.value !== "other";
   });
   $("#suggestErrorCause")?.addEventListener("click", async event => {
     const button = event.currentTarget;
     const form = button.form;
     if (form.dataset.busy === "true") return;
-    setBusy(form, true, "正在分析错因…");
+    setBusy(form, true, "正在查找原因…");
     try {
       const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/error-review`, { method: "POST", body: JSON.stringify({ action: "suggest" }) });
       rememberFormDraft("errorReview", { ...errorReviewAnswer(form), suggestion: result.suggestion });
       renderStudent();
     } catch (error) {
       setBusy(form, false);
-      showRequestError(form, "错因分析", error, () => button.click());
+      showRequestError(form, "探因", error, () => button.click());
     }
   });
   $("#errorReviewForm")?.addEventListener("submit", async event => {
@@ -1741,13 +1746,18 @@ function bindForms() {
     const form = event.currentTarget;
     if (form.dataset.busy === "true") return;
     const answer = errorReviewAnswer(form);
-    if (!answer.cause) return toast("请选择错因，或选择暂时说不准。", true);
+    if (!answer.cause) return toast("请选择一个原因，或选择暂时说不准。", true);
+    if (answer.cause === "other" && !answer.customCause) {
+      form.elements.customCause.focus();
+      return toast("请写出你找到的原因。", true);
+    }
     if (!["unsure", "no_error"].includes(answer.cause) && !answer.correction) return toast("请补写改动和改动的理由。", true);
     const suggestion = state.formDrafts.errorReview?.suggestion;
     if (suggestion?.cause === answer.cause && suggestion.evidence) {
       answer.evidence = { sourceId: suggestion.sourceId, evidence: suggestion.evidence };
     }
     rememberFormDraft("errorReview", answer);
+    if (answer.cause !== "other") delete answer.customCause;
     setBusy(form, true, "正在准备迁移题…");
     try {
       const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/error-review`, { method: "POST", body: JSON.stringify(answer) });

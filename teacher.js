@@ -2,7 +2,7 @@ const STAGE_LABELS = Object.freeze({
   initial_thinking: "先思",
   help: "求助",
   judgment: "判别",
-  error_review: "找错因",
+  error_review: "探因",
   transfer: "迁移",
   reflection: "反思",
   completed: "已完成"
@@ -398,7 +398,7 @@ function cardMarkup(summary, index) {
       ${learningOutcomeMarkup(summary)}
       <section class="teacher-evidence"><h4>帮助状态</h4>${helpStatusMarkup(summary.helpStatus)}</section>
       <section class="teacher-evidence"><h4>判别理由</h4>${stageAnswerMarkup(summary.judgment, { label: "判别时学生理由" })}</section>
-      ${summary.errorReview ? `<section class="teacher-evidence"><h4>找错因并改正</h4>${focusNoteMarkup("学生确认", summary.errorReview.causeLabel)}${focusNoteMarkup("原来的一步", summary.errorReview.originalStep)}${focusNoteMarkup("学生写的修正", summary.errorReview.correction)}</section>` : ""}
+      ${summary.errorReview ? `<section class="teacher-evidence"><h4>探因</h4>${focusNoteMarkup("学生确认", summary.errorReview.causeLabel)}${focusNoteMarkup("原来的一步", summary.errorReview.originalStep)}${focusNoteMarkup("学生写的修正", summary.errorReview.correction)}</section>` : ""}
       <section class="teacher-evidence"><h4>迁移作答</h4>${focusNoteMarkup("本次迁移题", summary.transferQuestion)}${stageAnswerMarkup(summary.transfer, { label: "学生的迁移作答" })}</section>
       <section class="teacher-evidence"><h4>反思记录</h4>${reflectionMarkup(summary.reflection)}</section>
       ${referenceMarkup}

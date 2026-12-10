@@ -914,6 +914,7 @@ test("判别后确认错因，生成针对本次错步的书面迁移并隐藏�
   assertStage(second.body.session, "error_review");
   assert.equal(extractTransfer(second.body), null);
   assert.ok(second.body.task.errorReviewCauses.some(item => item.id === "condition"));
+  assert.ok(second.body.task.errorReviewCauses.some(item => item.id === "other"));
   const suggestion = await request(`/api/session/${id}/error-review`, {
     method: "POST", body: JSON.stringify({ action: "suggest" })
   });
@@ -935,11 +936,23 @@ test("判别后确认错因，生成针对本次错步的书面迁移并隐藏�
   assert.equal(rejected.response.status, 422);
   assert.equal(rejected.body.code, "REPAIR_NEEDS_EVIDENCE");
   assertStage((await request(`/api/session/${id}`)).body.session, "error_review");
+  const correction = "先用D是中点，得到BD等于CD。";
+  for (const customCause of ["  ", "字".repeat(201)]) {
+    const invalidCause = await request(`/api/session/${id}/error-review`, {
+      method: "POST", body: JSON.stringify({ cause: "other", customCause, correction })
+    });
+    assert.equal(invalidCause.response.status, 400);
+    assert.equal(invalidCause.body.code, "INVALID_ERROR_REVIEW");
+  }
+  const customCause = "我没想起来把图上的标记和文字条件对照。";
   const beforeCalls = fakeRequests.length;
-  const reviewed = await finishReview(id, { cause: "condition", evidence: { sourceId, evidence }, correction: "先用D是中点，得到BD等于CD。" });
-  assert.ok(fakeRequests.slice(beforeCalls).some(call => call.operation === "written-transfer-generation" && requestText(call.body).includes("先用d是中点，得到bd等于cd")));
-  assert.equal(reviewed.body.session.answers.errorReview.cause, "condition");
-  assert.equal(reviewed.body.session.answers.errorReview.originalStep, evidence);
+  const reviewed = await finishReview(id, { cause: "other", customCause: ` ${customCause} `, evidence: { sourceId, evidence }, correction });
+  const transferCall = fakeRequests.slice(beforeCalls).find(call => call.operation === "written-transfer-generation");
+  assert.ok(requestText(transferCall?.body).includes(correction.toLowerCase()));
+  assert.ok(requestText(transferCall?.body).includes(customCause));
+  assert.equal(reviewed.body.session.answers.errorReview.cause, "other");
+  assert.equal(reviewed.body.session.answers.errorReview.causeLabel, customCause);
+  assert.equal(reviewed.body.session.answers.errorReview.originalStep, "");
   assert.equal(reviewed.body.session.transferTask, undefined);
   assert.equal(reviewed.body.session.learningOutcome.stages.find(stage => stage.key === "error_review").countsTowardMastery, false);
   const transfer = extractTransfer(reviewed.body);
