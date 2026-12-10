@@ -20,7 +20,6 @@ import { FileStore } from "./lib/store.mjs";
 import { DeepSeekClient } from "./lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "./lib/task-schema.mjs";
 import { resolveStageChoice } from "./lib/stage-choice.mjs";
-import { readReviewStep } from "./lib/error-review.mjs";
 import { evaluateTransferAnswer } from "./lib/transfer-answer.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "./lib/guardrails.mjs";
 import {
@@ -31,6 +30,7 @@ import {
   applyInitialEvaluation,
   createSession,
   normalizeUsername,
+  normalizeStudentAnswer,
   finishHelp,
   sanitizeSession,
   submitInitial,
@@ -645,7 +645,7 @@ async function handleApi(req, res, url) {
           : await model.evaluateAnswer({ task, session, stage: session.stage, kind: "help", answer: body });
         recordKnowledgeReferences(session, evaluation, session.stage, "answer_evaluation");
         session.answers.helpCheck ||= { attempts: [] };
-        session.answers.helpCheck.attempts.push({ text: body.text, evaluation, at: new Date().toISOString() });
+        session.answers.helpCheck.attempts.push({ ...normalizeStudentAnswer(body, { allowEmpty: true }), evaluation, at: new Date().toISOString() });
         if (evaluation.decision === "pass") {
           await prepareJudgment(task, session);
           finishHelp(session, { studentText: body.text, imageData: body.imageData, reason: body.action === "finish" ? "explicit_button" : "understanding_signal", evaluation });
@@ -698,9 +698,7 @@ async function handleApi(req, res, url) {
     if (match[2] === "error-review") {
       if (body.action === "suggest") {
         assertStage(session, STAGES.ERROR_REVIEW);
-        const originalStep = readReviewStep(body.originalStep);
-        if (!originalStep) return send(res, 400, { error: "请先写出你原来的一步。", code: "MISSING_REVIEW_STEP" });
-        const suggestion = await model.suggestErrorCause({ task, originalStep }).catch(error => { throw markModelError(error, "error_review", req); });
+        const suggestion = await model.suggestErrorCause({ task, session }).catch(error => { throw markModelError(error, "error_review", req); });
         return send(res, 200, { suggestion });
       }
       if (session.stage === STAGES.TRANSFER && session.answers.errorReview && session.transferTask) {

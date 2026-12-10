@@ -152,7 +152,7 @@ function hasMarker(text, marker) {
 function operationFor(body) {
   const text = requestText(body);
   if (text.includes("二次核验器")) return "verify";
-  if (text.includes("只判断这个步骤能看出的首要问题")) return "error-review";
+  if (text.includes("综合同一题的先思、求助和历次判别记录")) return "error-review";
   if (text.includes("核对初中生对原题中一处错误的修正")) return "repair-check";
   if (text.includes("你是初中数学迁移题生成器") && text.includes("给一题短作答题")) return "written-transfer-generation";
   if (hasMarker(text, "BLURRY_IMAGE")) return "analyze-blurry";
@@ -193,7 +193,11 @@ function modelPayload(operation, body) {
   const text = requestText(body);
 
   if (operation === "verify") return { valid: true };
-  if (operation === "error-review") return { cause: "condition", evidence: "只凭AB等于AC" };
+  if (operation === "error-review") {
+    const { history } = JSON.parse(body.messages[1].content);
+    const record = history.find(item => item.studentText.some(text => text.includes("JUDGE_FIRST")));
+    return { cause: "condition", sourceId: record?.id, evidence: "只凭AB等于AC" };
+  }
   if (operation === "repair-check") return { valid: true, evidence: "先用D是中点，得到BD等于CD。" };
   if (operation === "written-transfer-generation") return {
     ...generatedTask.transferTask,
@@ -910,23 +914,32 @@ test("判别后确认错因，生成针对本次错步的书面迁移并隐藏�
   assertStage(second.body.session, "error_review");
   assert.equal(extractTransfer(second.body), null);
   assert.ok(second.body.task.errorReviewCauses.some(item => item.id === "condition"));
-  const originalStep = "只凭AB等于AC就认为D点两个角相等。";
   const suggestion = await request(`/api/session/${id}/error-review`, {
-    method: "POST", body: JSON.stringify({ action: "suggest", originalStep })
+    method: "POST", body: JSON.stringify({ action: "suggest" })
   });
-  assert.deepEqual(suggestion.body.suggestion, { cause: "condition", causeLabel: "读漏或用错了条件", evidence: "只凭AB等于AC" });
+  assert.equal(suggestion.response.status, 200);
+  const { sourceId, evidence, sourceLabel, cause } = suggestion.body.suggestion;
+  assert.equal(cause, "condition");
+  assert.equal(evidence, "只凭AB等于AC");
+  assert.equal(sourceLabel, "判别");
+  const { history } = JSON.parse(fakeRequests.findLast(call => call.operation === "error-review").body.messages[1].content);
+  assert.ok(history.some(record => record.stage === "先思" && record.studentText.length));
+  for (const marker of ["HELP_L1", "HELP_L2", "HELP_L3", "JUDGE_FIRST", "JUDGE_SECOND"]) {
+    assert.ok(history.some(record => record.studentText.some(text => text.includes(marker))), marker);
+  }
   const before = await request(`/api/session/${id}`);
   assert.equal(before.body.session.answers.errorReview, undefined);
   const rejected = await request(`/api/session/${id}/error-review`, {
-    method: "POST", body: JSON.stringify({ cause: "condition", originalStep, correction: "改成只根据三角形的形状判断。" })
+    method: "POST", body: JSON.stringify({ cause: "condition", correction: "改成只根据三角形的形状判断。" })
   });
   assert.equal(rejected.response.status, 422);
   assert.equal(rejected.body.code, "REPAIR_NEEDS_EVIDENCE");
   assertStage((await request(`/api/session/${id}`)).body.session, "error_review");
   const beforeCalls = fakeRequests.length;
-  const reviewed = await finishReview(id, { cause: "condition", originalStep, correction: "先用D是中点，得到BD等于CD。" });
+  const reviewed = await finishReview(id, { cause: "condition", evidence: { sourceId, evidence }, correction: "先用D是中点，得到BD等于CD。" });
   assert.ok(fakeRequests.slice(beforeCalls).some(call => call.operation === "written-transfer-generation" && requestText(call.body).includes("先用d是中点，得到bd等于cd")));
   assert.equal(reviewed.body.session.answers.errorReview.cause, "condition");
+  assert.equal(reviewed.body.session.answers.errorReview.originalStep, evidence);
   assert.equal(reviewed.body.session.transferTask, undefined);
   assert.equal(reviewed.body.session.learningOutcome.stages.find(stage => stage.key === "error_review").countsTowardMastery, false);
   const transfer = extractTransfer(reviewed.body);

@@ -753,17 +753,13 @@ function judgmentTemplate() {
 
 function errorReviewTemplate() {
   const draft = state.formDrafts.errorReview || {};
-  const answers = state.session?.answers || {};
-  const earlierStep = asText(answers.initial?.firstIdea || answers.hint1?.student?.text);
-  const originalStep = draft.originalStep ?? (earlierStep.length <= 600 ? earlierStep : "");
-  const suggestion = draft.suggestedStep === originalStep ? draft.suggestion : null;
+  const suggestion = draft.suggestion;
   const causes = state.task?.errorReviewCauses || [];
   return `<section class="stage-card error-review-stage">
     ${state.evaluation?.feedback ? `<details class="review-previous"><summary>回看判别反馈</summary>${evaluationCard()}</details>` : ""}
     <form id="errorReviewForm" class="field-stack" novalidate>
-      <label for="reviewOriginalStep">我原来的一步<textarea id="reviewOriginalStep" name="originalStep" rows="2" maxlength="600" placeholder="写一个算式或一句理由">${escapeHtml(originalStep)}</textarea></label>
       <button id="suggestErrorCause" class="secondary" type="button">请 AI 帮我判断错因</button>
-      ${suggestion ? `<div id="reviewSuggestion" class="feedback-box" role="status"><strong>AI 建议，等你确认</strong><p>${escapeHtml(suggestion.causeLabel)}${suggestion.evidence ? ` · 依据「${escapeHtml(suggestion.evidence)}」` : "。可以补写你用的条件或中间算式。"}</p></div>` : ""}
+      ${suggestion ? `<div id="reviewSuggestion" class="feedback-box" role="status"><strong>AI 建议，等你确认</strong><p>${escapeHtml(suggestion.causeLabel)}${suggestion.evidence ? ` · ${escapeHtml(suggestion.sourceLabel || "作答")}记录「${escapeHtml(suggestion.evidence)}」` : "。已有记录暂不足以确定错因。"}</p></div>` : ""}
       <label for="reviewCause">我确认的错因<select id="reviewCause" name="cause"><option value="">请选择</option>${causes.map(item => `<option value="${escapeHtml(item.id)}"${draft.cause === item.id ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select></label>
       <label for="reviewCorrection">我改了哪一步，为什么<textarea id="reviewCorrection" name="correction" rows="2" maxlength="600" placeholder="写一个算式、条件或理由。说不准时可留空">${escapeHtml(draft.correction || "")}</textarea></label>
       <div class="form-actions"><button class="primary" type="submit">确认，开始迁移</button></div>
@@ -1520,7 +1516,6 @@ function hasAnswer(answer) {
 
 function errorReviewAnswer(form) {
   return {
-    originalStep: form.elements.originalStep.value.trim(),
     cause: form.elements.cause.value,
     correction: form.elements.correction.value.trim()
   };
@@ -1724,23 +1719,17 @@ function bindForms() {
     setBusy(form, true, "正在核验判断…");
     try {
       const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/judgment`, { method: "POST", body: JSON.stringify(payload) });
-      acceptResponse(result); clearAnswerImageIfAdvanced("judgment", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "judgment" ? "已记录判断，再看看AI反馈。" : "判断已记录，回看需要改正的一步。");
+      acceptResponse(result); clearAnswerImageIfAdvanced("judgment", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "judgment" ? "已记录判断，再看看AI反馈。" : "判断已记录，可以回看作答并找错因。");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "判别核验", error, () => form.requestSubmit()); }
-  });
-  $("#reviewOriginalStep")?.addEventListener("input", event => {
-    rememberFormDraft("errorReview", { originalStep: event.currentTarget.value.trim() });
-    $("#reviewSuggestion")?.remove();
   });
   $("#suggestErrorCause")?.addEventListener("click", async event => {
     const button = event.currentTarget;
     const form = button.form;
     if (form.dataset.busy === "true") return;
-    const { originalStep } = errorReviewAnswer(form);
-    if (!originalStep) return toast("请先写出你原来的一步。", true);
     setBusy(form, true, "正在分析错因…");
     try {
-      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/error-review`, { method: "POST", body: JSON.stringify({ action: "suggest", originalStep }) });
-      rememberFormDraft("errorReview", { ...errorReviewAnswer(form), suggestedStep: originalStep, suggestion: result.suggestion });
+      const result = await api(`/api/session/${encodeURIComponent(state.session.id)}/error-review`, { method: "POST", body: JSON.stringify({ action: "suggest" }) });
+      rememberFormDraft("errorReview", { ...errorReviewAnswer(form), suggestion: result.suggestion });
       renderStudent();
     } catch (error) {
       setBusy(form, false);
@@ -1753,7 +1742,11 @@ function bindForms() {
     if (form.dataset.busy === "true") return;
     const answer = errorReviewAnswer(form);
     if (!answer.cause) return toast("请选择错因，或选择暂时说不准。", true);
-    if (!["unsure", "no_error"].includes(answer.cause) && (!answer.originalStep || !answer.correction)) return toast("请补写原步骤、改动和改动的理由。", true);
+    if (!["unsure", "no_error"].includes(answer.cause) && !answer.correction) return toast("请补写改动和改动的理由。", true);
+    const suggestion = state.formDrafts.errorReview?.suggestion;
+    if (suggestion?.cause === answer.cause && suggestion.evidence) {
+      answer.evidence = { sourceId: suggestion.sourceId, evidence: suggestion.evidence };
+    }
     rememberFormDraft("errorReview", answer);
     setBusy(form, true, "正在准备迁移题…");
     try {

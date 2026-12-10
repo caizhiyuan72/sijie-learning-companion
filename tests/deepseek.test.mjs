@@ -595,19 +595,58 @@ const priceProblem = {
   proofGoal: "求最终价格", referenceProof: "100×1.2×0.8＝96元。"
 };
 
-test("同一份列式正确的草稿稳定归为算错，保留原文依据", async () => {
-  let calls = 0;
-  const client = new DeepSeekClient("", { fetch: async () => {
-    calls++;
-    return response('{"cause":"concept","evidence":"100×1.2×0.8＝100"}');
+test("先思做对一步、判别算错后改正，复盘仍能定位原来的计算失误", async () => {
+  const expression = "100×1.2×0.8＝100";
+  const calls = [];
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const { history } = JSON.parse(body.messages[1].content);
+    assert.equal(history[0].studentText[0], "100×1.2＝120元。");
+    assert.equal(history[1].studentText[0], "降价以涨价后的价格为基数。");
+    assert.equal(history[2].stage, "判别");
+    assert.match(history[3].studentText[0], /96元/u);
+    assert.equal(history[2].checked[0].cause, "calculation");
+    const suggestions = [
+      { cause: "concept", sourceId: history[2].id, evidence: expression },
+      { cause: "no_error", sourceId: history[0].id, evidence: history[0].studentText[0] },
+      { cause: "condition", sourceId: history[0].id, evidence: "复述了AI的话" }
+    ];
+    const result = suggestions[calls.length];
+    calls.push(body);
+    return response(JSON.stringify(result));
   }});
   client.setRuntimeKey("test-only-runtime-key");
-  const originalStep = "我知道要以涨价后的120元为基数，列100×1.2×0.8＝100元。";
-  for (const attempt of [1, 2]) {
-    const result = await client.suggestErrorCause({ task: priceProblem, originalStep });
-    assert.deepEqual(result, { cause: "calculation", causeLabel: "方法对，算错了", evidence: "100×1.2×0.8＝100" }, `第${attempt}次`);
-  }
-  assert.equal(calls, 0);
+  const session = { answers: {
+    initial: { firstIdea: "100×1.2＝120元。" },
+    hint1: { student: { text: "降价以涨价后的价格为基数。" }, reply: { message: "复述了AI的话" } },
+    judgment: { attempts: [
+      { verdict: "合理", text: expression + "元。" },
+      { verdict: "不合理", text: "我之后重算是96元。" }
+    ] }
+  } };
+  const expected = { cause: "calculation", causeLabel: "方法对，算错了", evidence: expression, sourceId: "r3", sourceLabel: "判别" };
+  assert.deepEqual(await client.suggestErrorCause({ task: priceProblem, session }), expected);
+  assert.deepEqual(await client.suggestErrorCause({ task: priceProblem, session }), expected);
+  assert.deepEqual(await client.suggestErrorCause({ task: priceProblem, session }), { cause: "unsure", causeLabel: "暂时说不准", evidence: "" });
+});
+
+test("复盘可引用已留存的手写转录，不把看不见的旧图片当证据", async () => {
+  const excerpt = "2x＋3＝11，所以x＋3＝11";
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { history } = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.equal(history[0].submittedImage, true);
+    assert.equal(history[0].imageExcerpt, undefined);
+    assert.equal(history[1].imageExcerpt, excerpt);
+    return response(JSON.stringify({ cause: "reasoning", sourceId: history[1].id, evidence: excerpt }));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const session = { answers: {
+    initial: { image: { provided: true } },
+    judgment: { attempts: [{ image: { provided: true }, evaluation: { imageExcerpt: excerpt } }] }
+  } };
+  const suggestion = await client.suggestErrorCause({ task: { problemText: "解方程2x＋3＝11" }, session });
+  assert.equal(suggestion.sourceLabel, "判别");
+  assert.equal(suggestion.evidence, excerpt);
 });
 
 test("只核对可确认的连续变价算式，正确修订和未识别写法留在正常流程", () => {

@@ -225,6 +225,12 @@ test("方程与几何走完六步，保留判别点选和独立迁移作答", as
       async generateJudgmentCard() {
         return { judgmentCard: { statement: example.statement, correctVerdict: "不合理", reason: example.reasons[1], reasonChoice: { options: example.reasons.map((text, index) => ({ id: `option-${index + 1}`, text })), correctOptionId: "option-2" } } };
       }
+      async suggestErrorCause({ session }) {
+        assert.equal(session.answers.initial.text, "先整理已知条件和目标");
+        assert.equal(session.answers.helpExit.text, "我能解释一个关键关系");
+        assert.deepEqual(session.answers.judgment.attempts.map(item => item.verdict), ["合理", "不合理"]);
+        return { cause: "unsure", causeLabel: "暂时说不准", evidence: "" };
+      }
       async generateTransferTask({ session }) {
         for (const [key, value] of Object.entries(example.review)) assert.equal(session.answers.errorReview[key], value);
         return { transferTask: example.transfer };
@@ -262,6 +268,9 @@ test("方程与几何走完六步，保留判别点选和独立迁移作答", as
     assert.equal(judgment.payload.session.learningOutcome.stages.find(stage => stage.key === "judgment").status, "recognized");
     assert.equal(judgment.payload.session.stage, "error_review");
     assert.equal(judgment.payload.task.transferTask, undefined);
+    const suggestion = await send(`${route}/error-review`, { action: "suggest" });
+    assert.equal(suggestion.response.status, 200);
+    assert.equal(suggestion.payload.suggestion.cause, "unsure");
     const review = await send(`${route}/error-review`, example.review);
     assert.equal(review.response.status, 200);
     const task = review.payload.task.transferTask;

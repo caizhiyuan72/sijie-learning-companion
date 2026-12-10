@@ -153,7 +153,12 @@ async function installApiMocks(page, { judgmentRetry = false, writtenTransfer = 
     }
     if (writtenTransfer && url.pathname.endsWith("/error-review")) {
       const body = request.postDataJSON();
-      if (body.action === "suggest") return json(route, { suggestion: { cause: "reasoning", causeLabel: "推理漏了一步", evidence: "只处理了左边" } });
+      if (body.action === "suggest") {
+        assert.deepEqual(body, { action: "suggest" });
+        return json(route, { suggestion: { cause: "reasoning", causeLabel: "推理漏了一步", evidence: "只处理了左边", sourceId: "r1", sourceLabel: "先思" } });
+      }
+      assert.equal(body.originalStep, undefined);
+      assert.deepEqual(body.evidence, { sourceId: "r1", evidence: "只处理了左边" });
       if (body.correction === "我懂了") return json(route, { error: "请说明实际改了什么。", code: "REPAIR_NEEDS_EVIDENCE" }, 422);
       if (++reviewAttempts === 1) return json(route, { error: "生成暂时失败", retryable: true }, 502);
       return json(route, {
@@ -299,12 +304,12 @@ async function main() {
       await page.locator("#judgmentForm input[value=合理]").check({ force: true });
       await page.fill("#judgment-answer-text", "等式两边同时除以2。");
       await page.click("#judgmentForm button[type=submit]");
-      assert.equal(await page.locator("#reviewOriginalStep").inputValue(), "只处理了左边，漏掉右边。");
-      await page.fill("#reviewOriginalStep", "只处理了左边，没有处理右边。");
+      await page.waitForSelector("#suggestErrorCause");
+      assert.equal(await page.locator("#reviewOriginalStep").count(), 0);
       await page.click("#suggestErrorCause");
       await page.waitForSelector("#reviewSuggestion");
       assert.equal(await page.locator("#reviewCause").inputValue(), "", "AI 建议不代替学生确认");
-      assert.match(await page.locator("#reviewSuggestion").innerText(), /只处理了左边/u);
+      assert.match(await page.locator("#reviewSuggestion").innerText(), /先思记录.*只处理了左边/u);
       assert.equal(await page.locator('#stepper li.is-current').getAttribute('data-step'), "error_review");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       await page.selectOption("#reviewCause", "reasoning");

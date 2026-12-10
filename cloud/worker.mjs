@@ -3,7 +3,6 @@ import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointH
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "../lib/task-schema.mjs";
 import { normalizeStageChoice, resolveStageChoice } from "../lib/stage-choice.mjs";
-import { readReviewStep } from "../lib/error-review.mjs";
 import { evaluateTransferAnswer } from "../lib/transfer-answer.mjs";
 import { classifyStudentInput, isHelpCompletionSignal, redactPersonalInfo } from "../lib/guardrails.mjs";
 import { summarizeLearningOutcome, publicTaskReview } from "../lib/learning-outcome.mjs";
@@ -24,6 +23,7 @@ import {
   applyInitialEvaluation,
   createSession,
   normalizeUsername,
+  normalizeStudentAnswer,
   finishHelp,
   sanitizeSession,
   submitInitial,
@@ -445,7 +445,7 @@ async function handleApi(request, env, store, model, url) {
       const evaluation = flags.offTopic ? { decision: "retry", feedback: flags.offTopicReason || "你使用的公式与当前题目条件不匹配，请先回到题目给出的数量和关系。", matchedIdeas: [], coreIssue: "使用了与题型不匹配的公式", nextPrompt: "请先指出题目中的一个已知量或比例关系。", confidence: null } : await model.evaluateAnswer({ task, session, stage: session.stage, kind: "help", answer: body });
       recordKnowledgeReferences(session, evaluation, session.stage, "answer_evaluation");
       session.answers.helpCheck ||= { attempts: [] };
-      session.answers.helpCheck.attempts.push({ text: body.text, evaluation, at: new Date().toISOString() });
+      session.answers.helpCheck.attempts.push({ ...normalizeStudentAnswer(body, { allowEmpty: true }), evaluation, at: new Date().toISOString() });
       if (evaluation.decision === "pass") {
         await prepareJudgment(task, session, model, store);
         finishHelp(session, { studentText: body.text, imageData: body.imageData, reason: body.action === "finish" ? "explicit_button" : "understanding_signal", evaluation });
@@ -483,9 +483,7 @@ async function handleApi(request, env, store, model, url) {
   if (match[2] === "error-review") {
     if (body.action === "suggest") {
       assertStage(session, STAGES.ERROR_REVIEW);
-      const originalStep = readReviewStep(body.originalStep);
-      if (!originalStep) return json(400, { error: "请先写出你原来的一步。", code: "MISSING_REVIEW_STEP" });
-      const suggestion = await model.suggestErrorCause({ task, originalStep });
+      const suggestion = await model.suggestErrorCause({ task, session });
       return json(200, { suggestion });
     }
     if (session.stage === STAGES.TRANSFER && session.answers.errorReview && session.transferTask) {
