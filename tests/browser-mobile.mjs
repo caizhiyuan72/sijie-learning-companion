@@ -73,17 +73,25 @@ function json(route, payload, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(payload) });
 }
 
-async function installApiMocks(page, { completed = true, problem = task } = {}) {
+const SESSION_ID = "3eadeaa9-65cd-4d99-bd08-d1e9e9558620";
+
+async function installApiMocks(page, { completed = true, problem = task, onGrade = () => {} } = {}) {
+  let resumeCode = 200;
   await page.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.pathname === "/api/status") return json(route, { configured: true, available: true, model: "mobile-qa" });
     if (url.pathname === "/api/problem/analyze") {
+      onGrade(request.postDataJSON().grade);
       return json(route, { draftId: "draft-mobile-qa", draft: { ...problem, known: "2x=4" }, decision: "pass", confidence: 0.95 });
     }
-    if (url.pathname === "/api/session" && request.method() === "POST") {
+    const creating = url.pathname === "/api/session" && request.method() === "POST";
+    const restoring = url.pathname === `/api/session/${SESSION_ID}` && request.method() === "GET";
+    if (restoring && resumeCode !== 200) return json(route, { error: "恢复测试" }, resumeCode);
+    if (creating || restoring) {
+      if (creating) onGrade(request.postDataJSON().grade);
       return json(route, {
-        session: { id: "session-mobile-qa", stage: completed ? "completed" : "initial_thinking", answers: {} },
+        session: { id: SESSION_ID, stage: completed ? "completed" : "initial_thinking", answers: {} },
         task: problem,
         learningOutcome: {
           flowCompleted: true,
@@ -103,6 +111,7 @@ async function installApiMocks(page, { completed = true, problem = task } = {}) 
     }
     return json(route, { error: "未配置的UI测试接口", code: "TEST_ROUTE_MISSING", retryable: false }, 404);
   });
+  return { setResumeCode: code => { resumeCode = code; } };
 }
 
 async function dispatchTouchSwipe(client, start, end) {
@@ -127,7 +136,8 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
-    await installApiMocks(page);
+    const grades = [];
+    const mock = await installApiMocks(page, { onGrade: grade => grades.push(grade) });
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: "networkidle" });
 
     assert.equal(await page.locator("#mobileFlow").getAttribute("data-screen"), "topic");
@@ -147,6 +157,7 @@ async function main() {
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth), "手机不应出现横向溢出");
     console.log("✓ 手机第一屏直接导题，未建会话时不显示空作答区");
 
+    await page.selectOption("#problemGrade", "高二");
     await page.fill("#problemTextInput", "2x=4");
     await page.click("#problemForm button[type=submit]");
     await page.waitForSelector("#draftForm");
@@ -193,6 +204,27 @@ async function main() {
     assert.match(await page.locator("#studentContent").innerText(), /需老师复核/u);
     assert.match(await page.locator("#studentContent").innerText(), /本题建议由老师复核/u);
     console.log("✓ 完成页展示本轮结果与各阶段状态，不宣称掌握");
+
+    assert.deepEqual(grades, ["高二", "高二"], "导入和建会话均携带高二");
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector(".completed-card");
+    assert.match(await page.locator(".outcome-stage.is-retry_passed").innerText(), /反馈后通过/u);
+    assert.equal(new URL(page.url()).search, "", "不能把会话 ID 写进地址");
+    const otherTab = await context.newPage();
+    await installApiMocks(otherTab);
+    await otherTab.goto(page.url(), { waitUntil: "networkidle" });
+    assert.equal(await otherTab.locator("#problemForm").isVisible(), true, "独立新标签不应带出学生会话");
+    await otherTab.close();
+    mock.setResumeCode(503);
+    await page.reload({ waitUntil: "networkidle" });
+    assert.ok(await page.locator("#retryRestore").isVisible(), "网络异常提供重试，不丢弃会话 ID");
+    mock.setResumeCode(200);
+    await page.click("#retryRestore");
+    await page.waitForSelector(".completed-card");
+    await page.click("#newSession");
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(await page.locator("#problemForm").isVisible(), true, "换题清除恢复指针");
+    console.log("✓ 高二年级、完成页刷新恢复、失败重试、独立新标签隔离和换题清除");
 
     await context.close();
 
@@ -252,6 +284,13 @@ async function main() {
     await draftPage.waitForSelector("#mobileFlow[data-screen=topic]");
     await draftPage.waitForFunction(() => Math.abs(window.scrollY - 40) < 3);
     console.log("✓ 题目页与作答页分别恢复滚动位置，不被切屏时的高度变化覆盖");
+    await draftPage.reload({ waitUntil: "networkidle" });
+    assert.equal(await draftPage.locator("#initialForm").isVisible(), true, "未完成会话刷新回到服务端已提交阶段");
+    await draftPage.click("#mobileHome");
+    draftPage.once("dialog", dialog => dialog.accept());
+    await draftPage.click("#leaveSession");
+    await draftPage.reload({ waitUntil: "networkidle" });
+    assert.equal(await draftPage.locator("#problemForm").isVisible(), true, "恢复未完成题目后可主动结束并换题");
     await draftContext.close();
 
     const desktopContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });

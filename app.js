@@ -12,6 +12,8 @@ const state = {
   summary: null,
   learningOutcome: null,
   modelStatus: null,
+  restorePending: false,
+  restoreError: false,
   imageBusy: false,
   imageJobs: Object.create(null),
   requestErrors: Object.create(null),
@@ -27,6 +29,9 @@ const MAX_INPUT_IMAGE_BYTES = 32 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const TARGET_IMAGE_BYTES = 2 * 1024 * 1024;
 const MIN_IMAGE_SIDE = 1280;
+const SESSION_SLOT = "sijie.current-session.v1";
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 class ApiError extends Error {
@@ -73,6 +78,50 @@ async function api(path, options = {}) {
     throw new ApiError(publicMessage || `请求失败（${response.status}）`, { ...requestMeta(payload, response), payload });
   }
   return payload || {};
+}
+
+function currentSessionId() {
+  try {
+    const id = window.sessionStorage.getItem(SESSION_SLOT);
+    return SESSION_ID.test(id || "") ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberSessionId(id) {
+  // The existing anonymous session ID is a bearer handle. Keep it in this
+  // tab only, never in the URL or alongside copied student work.
+  try {
+    if (SESSION_ID.test(id || "")) window.sessionStorage.setItem(SESSION_SLOT, id);
+    else window.sessionStorage.removeItem(SESSION_SLOT);
+  } catch {
+    // Blocking browser storage must not prevent using the site.
+  }
+}
+
+async function restoreStudentSession() {
+  const id = currentSessionId();
+  if (!id || state.restorePending || state.session) return;
+  state.restorePending = true;
+  state.restoreError = false;
+  renderStudent();
+  try {
+    const result = await api(`/api/session/${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (result.session?.id !== id || !result.task) throw new Error("返回的学习会话不完整。");
+    state.grade = asText(result.task.grade);
+    acceptResponse(result);
+  } catch (error) {
+    if ([404, 410].includes(error.status)) {
+      rememberSessionId("");
+      toast("上次会话已失效，可以导入新题。");
+    } else {
+      state.restoreError = true;
+    }
+  } finally {
+    state.restorePending = false;
+    renderStudent();
+  }
 }
 
 function escapeHtml(value) {
@@ -402,7 +451,7 @@ function draftFrom(value) {
   const source = value?.draft && typeof value.draft === "object" ? value.draft : value || {};
   return {
     grade: asText(source.grade, state.grade || "初中"),
-    subject: asText(source.subject, "初中数学"),
+    subject: asText(source.subject, /^(高[一二三]|高中)$/u.test(state.grade) ? "高中数学" : "初中数学"),
     problemType: asText(source.problemType, "math_problem"),
     isMathProblem: source.isMathProblem !== false,
     isGeometryProof: source.isGeometryProof === true,
@@ -465,16 +514,21 @@ function aiConfigTemplate() {
 }
 
 function importTemplate() {
+  if (state.restorePending || state.restoreError) {
+    return `<section class="stage-card import-card" role="status">
+      <h3>${state.restorePending ? "正在恢复上次学习" : "暂时无法恢复上次学习"}</h3>
+      ${state.restorePending ? "" : '<p>上次会话的凭据仍保留在这个标签页。你可以重试，或放弃恢复并导入新题。</p><div class="form-actions"><button type="button" class="primary" id="retryRestore">重新读取</button><button type="button" class="ghost" id="skipRestore">导入新题</button></div>'}
+    </section>`;
+  }
+  const savedGrade = state.grade || "初中其他年级";
+  const grades = ["七年级", "八年级", "九年级", "初中其他年级", "高一", "高二", "高三"];
   return `<section class="stage-card import-card" id="importCard">
     <h3>导入题目</h3>
     ${aiConfigTemplate()}
     <form id="problemForm" class="field-stack" novalidate>
       <label for="problemGrade">年级</label>
       <select id="problemGrade" name="grade" required>
-        <option value="七年级">七年级</option>
-        <option value="八年级">八年级</option>
-        <option value="九年级">九年级</option>
-        <option value="初中其他年级" selected>初中其他年级</option>
+        ${grades.map(grade => `<option value="${grade}"${grade === savedGrade ? " selected" : ""}>${grade}</option>`).join("")}
       </select>
       <label for="problemTextInput">题目文字</label>
       <textarea id="problemTextInput" name="problemText"></textarea>
@@ -1052,7 +1106,10 @@ function acceptResponse(result) {
   if (!result || typeof result !== "object") return;
   const hadSession = Boolean(state.session);
   const previousStage = canonicalStage(state.session?.stage);
-  if (result.session) state.session = result.session;
+  if (result.session) {
+    state.session = result.session;
+    rememberSessionId(result.session.id);
+  }
   const returnedTask = result.task || result.session?.task || result.session?.learningTask;
   if (returnedTask) applyTask(returnedTask);
   const evaluation = responseEvaluation(result);
@@ -1079,6 +1136,19 @@ const mobileFlowState = {
 
 function isMobileViewport() {
   return typeof window !== "undefined" && (window.matchMedia?.("(max-width: 700px)")?.matches ?? window.innerWidth <= 700);
+}
+
+function resetStudentSession() {
+  rememberSessionId("");
+  mobileFlowState.scroll = { topic: 0, learning: 0 };
+  Object.assign(state, {
+    username: "", task: null, session: null, draft: null, draftId: "", problemImage: null,
+    answerImages: {}, formDrafts: Object.create(null), imageJobs: Object.create(null), imageBusy: false,
+    evaluation: null, lastReply: null, summary: null, learningOutcome: null, lastResult: null,
+    mobileScreen: "topic"
+  });
+  renderStudent();
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function activeMobileScreen() {
@@ -1198,6 +1268,8 @@ function renderStudent() {
   const shell = $("#studentShell");
   shell?.classList.toggle("has-session", Boolean(state.session));
   shell?.classList.toggle("no-session", !state.session);
+  const stop = $("#leaveSession");
+  if (stop) stop.hidden = !state.session || stage === "completed";
   let html;
   if (!state.session) html = "";
   else if (stage === "initial_thinking") html = initialTemplate();
@@ -1240,6 +1312,7 @@ function bindProblemForm() {
     $("#problemUploadStatus").textContent = imageStatusText(state.problemImage);
     $("#problemImageClear").hidden = false;
   }
+  $("#problemGrade")?.addEventListener("change", (event) => { state.grade = event.target.value; });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (state.imageBusy) return toast("图片还在处理中，请稍候。", true);
@@ -1808,14 +1881,13 @@ function bindForms() {
       acceptResponse(result); clearAnswerImageIfAdvanced("reflection", beforeStage); renderStudent(); toast(canonicalStage(state.session?.stage) === "completed" ? "本轮学习已完成。" : "请根据反馈补充反思，当前作答仍保留。");
     } catch (error) { setBusy(form, false); toast(error.message, true); showRequestError(form, "反思整理", error, () => form.requestSubmit()); }
   });
-  $("#newSession")?.addEventListener("click", () => {
-    mobileFlowState.scroll = { topic: 0, learning: 0 };
-    state.username = "";
-    state.task = null; state.session = null; state.draft = null; state.draftId = ""; state.grade = ""; state.problemImage = null; state.answerImages = {}; state.formDrafts = Object.create(null); state.imageJobs = Object.create(null); state.imageBusy = false; state.evaluation = null; state.lastReply = null; state.summary = null; state.learningOutcome = null; state.lastResult = null; state.mobileScreen = "topic";
-    $("#problemEmpty").hidden = false; $("#problemSummary").hidden = true;
+  $("#retryRestore")?.addEventListener("click", restoreStudentSession);
+  $("#skipRestore")?.addEventListener("click", () => {
+    rememberSessionId("");
+    state.restoreError = false;
     renderStudent();
-    window.scrollTo({ top: 0, behavior: "smooth" });
   });
+  $("#newSession")?.addEventListener("click", resetStudentSession);
   $("#refreshSession")?.addEventListener("click", () => renderStudent());
 }
 
@@ -1824,7 +1896,7 @@ async function updateStatus() {
   try {
     const status = await api("/api/status");
     applyModelStatus(status);
-    if (wasUnknown && !state.session) renderStudent();
+    if (wasUnknown && !state.session && !state.restorePending && !state.restoreError && !$("#problemForm")?.matches(":focus-within")) renderStudent();
   } catch {
     const pill = $("#apiStatus");
     pill.classList.add("is-offline");
@@ -1834,6 +1906,11 @@ async function updateStatus() {
 
 state.lastAnalysis = null;
 state.lastResult = null;
+$("#leaveSession")?.addEventListener("click", () => {
+  if (state.imageBusy || $("[data-busy=true]")) return toast("正在处理本次作答，请稍候再换题。", true);
+  if (window.confirm("要结束本次学习并导入新题吗？已提交的作答不会被删除。")) resetStudentSession();
+});
 bindMobileFlow();
-renderStudent();
+if (currentSessionId()) restoreStudentSession();
+else renderStudent();
 updateStatus();

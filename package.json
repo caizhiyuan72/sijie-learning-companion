@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "思阶——防认知外包的智能学伴（初中数学）",
+  "description": "思阶——防认知外包的智能学伴（初高中数学）",
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test tests/*.test.mjs",
