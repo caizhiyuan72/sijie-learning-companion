@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="description" content="思阶——把独立思考写进AI学习流程的初中数学智能学伴。">
-  <title>思阶｜初中数学学习</title>
-  <link rel="modulepreload" href="/app.js?v=20261210-explore-causes">
+  <meta name="description" content="思阶——把独立思考写进AI学习流程的初高中数学智能学伴。">
+  <title>思阶｜初高中数学学习</title>
+  <link rel="modulepreload" href="/app.js?v=20261210-high-school-original-ui">
   <link rel="stylesheet" href="/vendor/katex.min.css">
   <link rel="stylesheet" href="/styles.css?v=20261118-usernames">
 </head>
@@ -37,7 +37,7 @@
                 <strong>还没有题目</strong>
               </div>
               <div id="problemSummary" hidden>
-                <div class="task-meta" id="taskMeta">初中 · 数学题</div>
+                <div class="task-meta" id="taskMeta">数学题</div>
                 <h1 id="taskTitle">等待识别</h1>
                 <p id="taskText" class="task-copy">确认识别稿后，题目会显示在这里。</p>
                 <figure class="diagram-card" id="taskDiagramCard" hidden>
@@ -49,6 +49,7 @@
                   <div class="fact-box" id="taskDiagramFact"><span>图形关系</span><p id="taskDiagramDescription"></p></div>
                 </div>
                 <div class="goal-box" id="learningGoalBox" hidden><span>本题学习目标</span><p id="learningGoal"></p></div>
+                <button class="ghost small-button" id="leaveSession" type="button" hidden>结束本题并换题</button>
               </div>
             </aside>
             <div class="topic-import-slot" id="topicImportContent"></div>
@@ -86,6 +87,6 @@
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/app.js?v=20261210-explore-causes"></script>
+  <script type="module" src="/app.js?v=20261210-high-school-original-ui"></script>
 </body>
 </html>

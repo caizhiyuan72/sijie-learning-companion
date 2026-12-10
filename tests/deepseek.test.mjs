@@ -509,7 +509,7 @@ test("二次核验收到原图和原任务，不只检查候选JSON自洽", asyn
   await client.generateVerified({ purpose: "题目识别", messages: source, normalize: value => value });
   assert.ok(requests[1].messages.some(item => Array.isArray(item.content) && item.content.some(part => part.type === "image_url")));
   assert.ok(requests[1].messages.some(item => typeof item.content === "string" && item.content.includes("原题规则")));
-  assert.match(requests[1].messages[0].content, /初中数学/);
+  assert.match(requests[1].messages[0].content, /所选学段的数学/);
   assert.match(requests[1].messages[0].content, /待核对的数据/);
 });
 
@@ -715,7 +715,7 @@ test("百分比迁移拒绝线上错发的拱门题，再用原题和错因核�
   const client = new DeepSeekClient("", { fetch: async (_url, options) => {
     const { messages } = JSON.parse(options.body);
     const system = messages[0].content;
-    if (system.includes("核对初中生对原题中一处错误的修正")) return response(JSON.stringify({ valid: true, evidence: review.correction }));
+    if (system.includes("核对学生对原题中一处错误的修正")) return response(JSON.stringify({ valid: true, evidence: review.correction }));
     if (system.includes("二次核验器")) {
       checked.push(messages);
       return response('{"valid":true}');
@@ -972,7 +972,7 @@ test("自编同题两种错因经过核对进入动态出题，未知错因走�
     const client = new DeepSeekClient("", { fetch: async (_url, options) => {
       const { messages } = JSON.parse(options.body);
       const system = messages[0].content;
-      if (system.includes("核对初中生对原题中一处错误的修正")) {
+      if (system.includes("核对学生对原题中一处错误的修正")) {
         stages.push("check");
         assert.equal(JSON.parse(messages.at(-1).content).correction, review.correction);
         return response(JSON.stringify({ valid: true, evidence: review.correction }));
