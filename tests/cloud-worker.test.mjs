@@ -124,6 +124,13 @@ test("Cloud Worker serves teacher HTML aliases through the ASSETS canonical rout
 test("Cloud Worker API covers recognition, session steps and teacher authentication", async () => {
   let attempts = 0;
   const model = new class extends FakeModel {
+    generateTask({ deferActivities }) {
+      assert.equal(deferActivities, true);
+      const starter = super.generateTask();
+      delete starter.task.judgmentCard;
+      delete starter.task.transferTask;
+      return starter;
+    }
     generateTransferTask(args) {
       if (++attempts === 1) throw Object.assign(new Error("临时生成失败"), { status: 502, code: "AI_VERIFICATION_FAILED" });
       return super.generateTransferTask(args);

@@ -343,7 +343,7 @@ async function handleApi(request, env, store, model, url) {
     if (!analysis.problemText || !analysis.proofGoal || analysis.isGeometryProof && !analysis.diagramDescription) return json(400, { error: analysis.isGeometryProof ? "请补全题目文字、求证目标和图形关系后再开始。" : "请补全题目文字和求解目标后再开始。", code: "INCOMPLETE_CONFIRMED_PROBLEM" });
     let generated;
     try {
-      generated = await model.generateTask({ analysis, imageData: body2.imageData || null });
+      generated = await model.generateTask({ analysis, imageData: body2.imageData || null, deferActivities: true });
     } catch (error) {
       markModelError(error, "task_generation", request);
       const retryable = new Set(["AI_VERIFICATION_FAILED", "MODEL_JSON_INVALID", "MODEL_EMPTY_CONTENT", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_FAILED", "MODEL_TIMEOUT", "MODEL_NOT_CONFIGURED"]);

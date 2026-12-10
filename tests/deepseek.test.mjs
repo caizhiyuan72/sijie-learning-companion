@@ -594,6 +594,137 @@ const priceProblem = {
   proofGoal: "求最终价格", referenceProof: "100×1.2×0.8＝96元。"
 };
 
+test("新会话只核验原题提示，判别和迁移等到对应阶段再出", async () => {
+  const requests = [];
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    requests.push(messages);
+    if (messages[0].content.includes("二次核验器")) {
+      const { candidate } = JSON.parse(messages.at(-1).content);
+      assert.equal(candidate.transferTask, undefined);
+      assert.equal(candidate.judgmentCard, undefined);
+      assert.match(messages[0].content, /仅核对本题的先思和三级提示/u);
+      return response('{"valid":true}');
+    }
+    return response(JSON.stringify({
+      hints: ["变化前的价格是多少？", "写出涨价和降价分别用了什么基数。", "试着为两次变化各写一个倍率。"],
+      referenceProof: priceProblem.referenceProof,
+      transferTask: { text: "一个与原题不相关的拱门题。" },
+      judgmentCard: { statement: "一条未核验的判断。" }
+    }));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const result = await client.generateTask({ analysis: priceProblem, deferActivities: true });
+  assert.equal(result.verified, true);
+  assert.equal(result.task.hints.length, 3);
+  assert.equal(result.task.transferTask, undefined);
+  assert.equal(result.task.judgmentCard, undefined);
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(requests[0][0].content, /拱门|抛物线|transferTask|judgmentCard/u);
+});
+
+test("百分比迁移拒绝线上错发的拱门题，再用原题和错因核验新候选", async () => {
+  const review = normalizeErrorReview({
+    cause: "concept",
+    originalStep: "两次都按原价100元算，我列100＋20－20＝100元。",
+    correction: "降价以涨价后的120元为基数，120×0.8＝96元。"
+  });
+  const percentage = {
+    text: "一组社团成员先增至原人数的1.25倍，再降回原人数。",
+    focusPrompt: "写出第二次人数相对减少的比例，并说明采用哪次人数作基数。",
+    conditionChange: "从求终量改成按第二次的基数反求变化率。",
+    referenceProof: "以增至的1.25为基数，减少比例为(1.25－1)÷1.25＝20%。",
+    knowledgePoint: "连续百分比变化"
+  };
+  const wrongTopic = {
+    ...percentage,
+    text: "某商场一层大厅的顶部是一个抛物线形的装饰拱。拱的最高点离地面6米，两端的水平距离为8米。",
+    focusPrompt: "请写出判断拱在离地面3米处的水平宽度是否超过2米的算式或条件关系。"
+  };
+  const checked = [];
+  const generated = [];
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const system = messages[0].content;
+    if (system.includes("核对初中生对原题中一处错误的修正")) return response(JSON.stringify({ valid: true, evidence: review.correction }));
+    if (system.includes("二次核验器")) {
+      checked.push(messages);
+      return response('{"valid":true}');
+    }
+    generated.push(messages);
+    return response(JSON.stringify(generated.length === 1 ? wrongTopic : percentage));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const result = await client.generateTransferTask({ task: priceProblem, session: { answers: { errorReview: review } } });
+  assert.equal(generated.length, 2);
+  assert.equal(checked.length, 1);
+  assert.equal(result.transferTask.text, percentage.text);
+  assert.doesNotMatch(generated[0][0].content, /拱门|抛物线/u);
+  assert.match(generated[1].at(-1).content, /公开题面和小问没有考察相对变化/u);
+  assert.match(checked[0][0].content, /分别从原题题干和变式公开的题干、小问/u);
+  assert.deepEqual(JSON.parse(checked[0][1].content).confirmedErrorReview, review);
+  assert.equal(JSON.parse(checked[0][1].content).problemText, priceProblem.problemText);
+});
+
+test("求助卡点标签缺失时，以两份草稿的原文先指出错步再给局部例子", async () => {
+  const drafts = [
+    "涨价后是120元，我还是从100元算降价的20%，所以把降价额写成100×20%。",
+    "我还是把降价额写成100×20%，用原价100元作降价的基数。",
+    "虽然涨价后是120元，第二次我仍用原价100元算这20%，列成100×(20÷100)。"
+  ];
+  let comparisons = 0;
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const system = messages[0].content;
+    let payload;
+    if (system.includes("二次核验器")) payload = { valid: true };
+    else if (system.includes("根据学生实际写出的内容定位卡点")) payload = { steps: [] };
+    else if (system.includes("比较学生的两次实际作答")) {
+      comparisons++;
+      const { previousText, text } = JSON.parse(messages[1].content);
+      assert.equal(previousText, drafts[comparisons - 1]);
+      assert.equal(text, drafts[comparisons]);
+      payload = { sameImpasse: true, previousEvidence: previousText, currentEvidence: text, focus: "为第二次降价选择基数" };
+    } else if (system.includes("换一个短情境")) {
+      payload = { action: "hint", message: "一件外套原价50元，涨到60元后再打折，折扣以60元计算。回到原题，降价以哪个金额为基数？" };
+    } else if (system.includes("学生在同一步再次遇到困难")) {
+      payload = { action: "hint", message: "你把原价放进了第二次计算。先从题面找降价发生前的金额，再改写降价额的算式。" };
+    } else payload = { action: "question", message: "第二次是以哪个价格为基数？" };
+    return response(JSON.stringify(payload));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const task = { ...priceProblem, protectedPhrases: ["96元"], hints: [1, 2, 3].map(level => ({ id: `h${level}`, level })) };
+  const session = createSession("price", "synthetic");
+  session.stage = STAGES.HINT_1;
+  session.adaptiveHelp = { steps: [{ id: "s1", label: "第二次以什么为基数？" }] };
+  const replies = [];
+  for (const text of drafts) replies.push((await requestPointHint({ task, session, body: { text }, model: client })).publicReply);
+  assert.equal(comparisons, 2);
+  assert.equal(session.answers.hint2.stuckStepId, undefined);
+  assert.deepEqual(replies.map(reply => reply.approach), [undefined, "error_feedback", "worked_example"]);
+});
+
+test("没有作答原文证据不能确认反复卡壳，逐字重复提示重试后改用安全提示", async () => {
+  const repeated = "题面说按涨价后的价格降价，那么这20%的基准量应是涨价后的120元还是原价100元？";
+  let generations = 0;
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const system = messages[0].content;
+    if (system.includes("比较学生的两次实际作答")) {
+      return response(JSON.stringify({ sameImpasse: true, previousEvidence: "两次都按原价算", currentEvidence: "仍按原价算", focus: "选基数" }));
+    }
+    generations++;
+    return response(JSON.stringify({ action: "question", message: repeated }));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  assert.equal(await client.compareHelpDrafts({ task: priceProblem, previousText: "我列式正确，乘错了。", text: "仍按原价算。" }), null);
+  const result = await client.generateHint({ task: priceProblem, session: { answers: { hint2: { reply: { message: repeated } } } }, hint: { level: 3 } });
+  assert.equal(generations, 2);
+  assert.equal(result.action, "clarify");
+  assert.ok(result.message);
+  assert.notEqual(result.message, repeated);
+});
+
 test("同题同错答案的两类卡点各自升级提示，原稿重发或换卡点不使用异题例子", async () => {
   const concept = ["两次都按100元算，涨降可以抵消。", "涨完是120元，但还是用100元算降价额。", "我还是写成100×20%作为降价额。"];
   const arithmetic = ["100×1.2×0.8=100元。", "第二次按120元算，120×0.8=100元。", "还是列120×0.8，结果我写了100元。"];

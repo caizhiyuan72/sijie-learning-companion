@@ -516,7 +516,7 @@ async function handleApi(req, res, url) {
     }
     let generated;
     try {
-      generated = await model.generateTask({ analysis, imageData: body.imageData || null });
+      generated = await model.generateTask({ analysis, imageData: body.imageData || null, deferActivities: true });
     } catch (error) {
       markModelError(error, "task_generation", req);
       const retryableModelErrors = new Set([
