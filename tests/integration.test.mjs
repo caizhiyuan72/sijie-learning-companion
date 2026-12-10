@@ -998,6 +998,9 @@ test("书面迁移要求作答，首次失败保留重试机会，写对依据�
   assert.equal(responseDecision(right.body), "pass");
   assert.equal(right.body.evaluation.writtenEvidence.quote, "QM＝MR，PM是公共边，夹角相等，由SAS全等。");
   assertStage(right.body.session, "reflection", ["reflection_pending"]);
+  const transferResult = right.body.session.learningOutcome.stages.find(stage => stage.key === "transfer");
+  assert.equal(transferResult.status, "retry_passed");
+  assert.equal(transferResult.statusLabel, "反馈后通过");
 
   const third = await request(`/api/session/${id}/transfer`, {
     method: "POST",

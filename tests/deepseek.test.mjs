@@ -4,6 +4,8 @@ import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { sampleTask } from "../lib/sample-task.mjs";
 import { normalizeErrorReview } from "../lib/error-review.mjs";
 import { evaluateTransferAnswer } from "../lib/transfer-answer.mjs";
+import { requestPointHint } from "../lib/help-request.mjs";
+import { createSession, STAGES } from "../lib/state-machine.mjs";
 
 const previous = {
   key: process.env.DEEPSEEK_API_KEY,
@@ -591,6 +593,90 @@ const priceProblem = {
   problemText: "商品原价100元，先涨20%，再降20%，最后的价格是多少？",
   proofGoal: "求最终价格", referenceProof: "100×1.2×0.8＝96元。"
 };
+
+test("同题同错答案的两类卡点各自升级提示，原稿重发或换卡点不使用异题例子", async () => {
+  const concept = ["两次都按100元算，涨降可以抵消。", "涨完是120元，但还是用100元算降价额。", "我还是写成100×20%作为降价额。"];
+  const arithmetic = ["100×1.2×0.8=100元。", "第二次按120元算，120×0.8=100元。", "还是列120×0.8，结果我写了100元。"];
+  const steps = [
+    { id: "s1", label: "降价时该用哪个基数？", misconception: "第二次仍按原价计算", evidence: "降价以涨价后的金额为基数" },
+    { id: "s2", label: "怎样核对乘法的结果？", misconception: "价格作对但乘法算错", evidence: "计算涨价后金额与系数的乘积" }
+  ];
+  const task = { ...priceProblem, protectedPhrases: ["96元"], hints: [1, 2, 3].map(level => ({ id: `h${level}`, level })) };
+  const verifiedSchemas = [];
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    const system = messages[0].content;
+    let payload;
+    if (system.includes("二次核验器")) {
+      verifiedSchemas.push(system);
+      payload = { valid: true };
+    } else if (system.includes("根据学生实际写出的内容定位卡点")) {
+      const draft = messages[1].content.split("本次学生作答：").at(-1);
+      const id = concept.includes(draft) ? "s1" : arithmetic.includes(draft) ? "s2" : "";
+      payload = { steps: id ? [{ id, status: "stuck", evidence: draft }] : [] };
+    } else {
+      const basis = system.includes(steps[0].label);
+      if (system.includes("换一个短情境")) {
+        payload = { action: "hint", message: basis ? "一件外套原价50元，先加价10元，接下来的折扣按60元算。回到本题，第二次以哪个量为基数？" : "算80×0.9时，可以把0.9写成9/10，得到72。把同样的算法用在你刚写的式子上。" };
+      } else if (system.includes("学生在同一步再次遇到困难")) {
+        payload = { action: "hint", message: basis ? "错在把原价当成降价时的基数。先找降价发生前的金额，自己重写这一步。" : "降价基数用对了，错在乘法。把小数系数换成分数，重新验算。" };
+      } else {
+        payload = { action: "question", message: "请指出你最不确定的一步。" };
+      }
+    }
+    return response(JSON.stringify(payload));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  async function hints(drafts) {
+    const session = createSession("price", "synthetic");
+    session.stage = STAGES.HINT_1;
+    session.adaptiveHelp = { steps };
+    const replies = [];
+    for (const text of drafts) replies.push((await requestPointHint({ task, session, body: { text }, model: client })).publicReply);
+    return { session, replies };
+  }
+  for (const [index, drafts] of [concept, arithmetic].entries()) {
+    const { session, replies } = await hints(drafts);
+    assert.deepEqual(replies.map(reply => reply.approach), [undefined, "error_feedback", "worked_example"]);
+    assert.equal(session.answers.hint3.stuckStepId, steps[index].id);
+    assert.match(replies[1].message, index === 0 ? /原价当成降价时的基数/u : /错在乘法/u);
+    assert.doesNotMatch(replies[2].message, /96元/u);
+    const exhausted = await requestPointHint({ task, session, body: { text: drafts[2] }, model: client });
+    assert.equal(exhausted.hintLevel, null);
+  }
+  const repeated = await hints([concept[0], concept[0], concept[2]]);
+  assert.deepEqual(repeated.replies.map(reply => reply.approach), [undefined, undefined, "error_feedback"]);
+  const changed = await hints([concept[0], arithmetic[1], "100元"]);
+  assert.deepEqual(changed.replies.map(reply => reply.approach), [undefined, undefined, undefined]);
+
+  const picked = createSession("price", "synthetic");
+  picked.stage = STAGES.HINT_1;
+  picked.answers.initial = { text: concept[0] };
+  picked.adaptiveHelp = { steps, progress: { s1: "stuck" }, latestResponse: concept[0] };
+  const first = await requestPointHint({ task, session: picked, body: { selectedStuckPointId: "helpstep-s1" }, model: client });
+  assert.equal(first.publicReply.approach, undefined);
+  assert.equal(picked.answers.hint1.student.text, undefined);
+  const second = await requestPointHint({ task, session: picked, body: { text: concept[1] }, model: client });
+  assert.equal(second.publicReply.approach, "error_feedback");
+
+  assert.ok(verifiedSchemas.some(schema => schema.includes("异题局部示例")));
+  assert.ok(verifiedSchemas.some(schema => schema.includes("无依据归错")));
+});
+
+test("异题示范拒绝只反问的候选，并沿用原题结果拦截", async () => {
+  let generations = 0;
+  const client = new DeepSeekClient("", { fetch: async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    if (messages[0].content.includes("二次核验器")) return response(JSON.stringify({ valid: true }));
+    generations += 1;
+    return response(JSON.stringify(generations === 1 ? { action: "question", message: "你是怎么想的？" } : { action: "hint", message: "原题最终价格是96元。" }));
+  }});
+  client.setRuntimeKey("test-only-runtime-key");
+  const reply = await client.generateHint({ task: { ...priceProblem, protectedPhrases: ["96元"] }, hint: { level: 3 }, approach: "worked_example" });
+  assert.equal(generations, 2);
+  assert.equal(reply.blocked, true);
+  assert.doesNotMatch(reply.message, /96元/u);
+});
 
 test("自编同题两种错因经过核对进入动态出题，未知错因走通用变式", async () => {
   const examples = [

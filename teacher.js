@@ -241,6 +241,8 @@ function learningOutcome(summary) {
   const labels = {
     independent_pass: "独立通过",
     independent: "独立通过",
+    retry_passed: "反馈后通过",
+    recorded: "已有作答记录",
     recognized: "点选正确",
     passed_independently: "独立通过",
     independent_completed: "独立通过",
@@ -260,7 +262,7 @@ function learningOutcome(summary) {
   const needsTeacherReview = raw.needsTeacherReview === true || review.needsTeacherReview === true;
   const isIndependentStatus = ["independent_pass", "independent", "passed_independently", "independent_completed"].includes(status);
   const isAssisted = ["assisted_continue", "assisted", "helped"].includes(status);
-  const tone = isIndependentStatus && !needsTeacherReview ? "independent" : isAssisted ? "assisted" : "review";
+  const tone = isIndependentStatus && !needsTeacherReview ? "independent" : isAssisted || status === "retry_passed" ? "assisted" : "review";
   const displayStatus = isIndependentStatus && needsTeacherReview ? "review_required" : status;
   const stages = Array.isArray(raw.stages) ? raw.stages.map(stage => {
     const source = stage && typeof stage === "object" ? stage : {};
@@ -268,6 +270,8 @@ function learningOutcome(summary) {
     const stageStatus = text(source.status).toLowerCase().replace(/[\s-]+/g, "_");
     const stageLabels = {
       independent: "独立通过",
+      retry_passed: "反馈后通过",
+      recorded: "已记录",
       recognized: "点选正确",
       assisted: "辅助继续",
       pending: "尚未验证",
@@ -277,7 +281,7 @@ function learningOutcome(summary) {
     };
     return {
       label: text(source.label, STAGE_LABELS[key] || key || "未标记阶段"),
-      statusLabel: stageLabels[stageStatus] || "尚未验证",
+      statusLabel: stageStatus === "review_required" ? stageLabels[stageStatus] : text(source.statusLabel, stageLabels[stageStatus] || "尚未验证"),
       reason: stageStatus === "review_required" || /(?:复核|审核|人工判断)/u.test(text(source.reason)) ? "" : text(source.reason)
     };
   }).filter(item => item.label) : [];

@@ -26,6 +26,12 @@ test("教师卡片明确区分独立通过、辅助继续和已有作答记录",
   assert.match(cardMarkup(summary({ status: "review_required", label: "需教师复核", description: "任务只通过结构校验。" }), 0), /已有作答记录/u);
 });
 
+test("教师看板沿用迁移的首答标签并显示反馈后重试通过", () => {
+  const first = { key: "transfer", label: "迁移", status: "independent", statusLabel: "首答独立通过" };
+  const retried = { ...first, status: "retry_passed", statusLabel: "反馈后通过" };
+  assert.match(cardMarkup(summary({ status: "independent", stages: [first] }), 0), /迁移<\/span><strong>首答独立通过/u);
+  assert.match(cardMarkup(summary({ status: "assisted", stages: [retried] }), 0), /迁移<\/span><strong>反馈后通过/u);
+});
 test("缺少统一结果标记时，教师卡片不把完成态当成掌握", () => {
   const html = cardMarkup(summary(undefined), 0);
   assert.match(html, /完成态不等于掌握/u);

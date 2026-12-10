@@ -96,7 +96,7 @@ async function installApiMocks(page, { completed = true } = {}) {
             { key: "initial", label: "先思", status: "independent" },
             { key: "help", label: "求助", status: "assisted" },
             { key: "judgment", label: "判别", status: "pending" },
-            { key: "transfer", label: "迁移", status: "review_required", reason: "迁移题还需要老师复核。" }
+            { key: "transfer", label: "迁移", status: "retry_passed", statusLabel: "反馈后通过", reason: "收到反馈后重新作答通过。" }
           ]
         }
       });
@@ -189,6 +189,7 @@ async function main() {
     assert.match(await page.locator("#studentContent").innerText(), /独立通过/u);
     assert.match(await page.locator("#studentContent").innerText(), /辅助继续/u);
     assert.match(await page.locator("#studentContent").innerText(), /尚未验证/u);
+    assert.match(await page.locator(".outcome-stage.is-retry_passed").innerText(), /反馈后通过/u);
     assert.match(await page.locator("#studentContent").innerText(), /需老师复核/u);
     assert.match(await page.locator("#studentContent").innerText(), /本题建议由老师复核/u);
     console.log("✓ 完成页展示本轮结果与各阶段状态，不宣称掌握");

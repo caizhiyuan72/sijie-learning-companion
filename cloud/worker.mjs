@@ -1,4 +1,4 @@
-import { advanceHelpOptions, helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
+import { helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "../lib/help-request.mjs";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "../lib/task-schema.mjs";
@@ -22,18 +22,15 @@ import {
   requestAssistance,
   StageError,
   applyInitialEvaluation,
-  availableHint,
   createSession,
   normalizeUsername,
   finishHelp,
-  recordHintEvaluation,
   sanitizeSession,
   submitInitial,
   submitJudgment,
   submitErrorReview,
   submitReflection,
-  submitTransfer,
-  unlockHint
+  submitTransfer
 } from "../lib/state-machine.mjs";
 import { D1Store } from "./d1-store.mjs";
 
@@ -417,8 +414,8 @@ async function handleApi(request, env, store, model, url) {
         const result = await requestPointHint({ task, session, body, model });
         recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
         await store.saveSession(sanitizeSession(session));
-        if (result.hintLevel) await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "hint_delivered", hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: Boolean(result.reply?.blocked) });
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...result.reply ? { reply: { action: result.reply.action, message: result.reply.message, blocked: Boolean(result.reply.blocked) } } : {} });
+        if (result.hintLevel) await store.event({ sessionId: session.id, taskId: session.taskId, stage: session.stage, type: "hint_delivered", hintLevel: result.hintLevel, decision: "retry", inputSource: body.selectedStuckPointId ? "point_selection" : "student_input", blocked: result.publicReply.blocked });
+        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.publicReply ? { reply: result.publicReply } : {}) });
       }
       if (body.action === "teacher") {
         if (body.imageData) parseImageData(body.imageData);
@@ -463,23 +460,11 @@ async function handleApi(request, env, store, model, url) {
         await store.saveSession(sanitizeSession(session));
         return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation });
       }
-      const hint = availableHint(task, session);
-      if (!hint) {
-        await store.saveSession(sanitizeSession(session));
-        return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: { ...evaluation, decision: "retry", nextPrompt: "三级提示已用完。请说明具体卡点并提交给老师，或解释一个关键关系来检查理解。" } });
-      }
-      const reply = await model.generateHint({ task, session, studentText: body.text, studentImageData: body.imageData, hint });
-      recordKnowledgeReferences(session, reply, session.stage, "hint_generation");
-      unlockHint(session, hint);
-      if (hint.level === 3) Object.assign(evaluation, { decision: "retry", feedback: "三级提示已给出，请解释一个关键关系来检查理解。", nextPrompt: "如果仍然卡住，请说明具体问题并提交给老师。" });
-      recordHintEvaluation(session, hint.level, evaluation);
-      session.answers[`hint${hint.level}`] = { ...session.answers[`hint${hint.level}`], at: new Date().toISOString(), student: { ...body.text ? { text: body.text } : {}, ...body.imageData ? { image: { provided: true } } : {} }, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } };
-      advanceHelpOptions(task, session);
-      if (flags.directAnswerRequest) session.riskCounts.directAnswerRequests += 1;
-      if (reply.blocked) session.riskCounts.blockedLeaks += 1;
-      if (flags.irrelevant) session.riskCounts.irrelevantInputs += 1;
+      const hintStage = session.stage;
+      const result = await requestPointHint({ task, session, body: { text: body.text, imageData: body.imageData }, model, evaluation });
+      recordKnowledgeReferences(session, result.reply, hintStage, "hint_generation");
       await store.saveSession(sanitizeSession(session));
-      return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation, reply: { action: reply.action, message: reply.message, blocked: Boolean(reply.blocked) } });
+      return json(200, { session: publicSession(session), task: await publicTask(task, session, store), evaluation: result.evaluation, ...(result.publicReply ? { reply: result.publicReply } : {}) });
     });
   }
   if (match[2] === "judgment") {

@@ -589,7 +589,8 @@ function historyItems() {
     index: index + 1,
     selected: selectedHelpPoint(item) || selectedHelpPoint(selectionsByLevel.get(index + 1)),
     student: asText(item.studentText || item.student?.text || item.text || item.input),
-    reply: replyMessage(item.reply || item)
+    reply: replyMessage(item.reply || item),
+    approach: item.reply?.approach
   }));
   entries.forEach((entry, index) => {
     if (selectionsByLevel.has(index + 1)) usedSelections.add(selectionsByLevel.get(index + 1));
@@ -633,15 +634,16 @@ function helpOptions() {
   return items.length ? items : GENERIC_HELP_OPTIONS;
 }
 
-function helpLatestMessage() {
+const HELP_APPROACH_LABELS = Object.freeze({ error_feedback: "定位卡点", worked_example: "换一道题示范一步" });
+
+function latestHelpReply() {
   const direct = replyMessage(state.lastReply);
-  if (direct) return direct;
-  const history = historyItems();
-  return history.at(-1)?.reply || "";
+  if (direct) return { reply: direct, approach: state.lastReply.approach };
+  return historyItems().at(-1);
 }
 
-function helpHasHint() {
-  return Boolean(helpLatestMessage() || (Array.isArray(state.session?.completedHints) && state.session.completedHints.length));
+function helpHasHint(latest = latestHelpReply()) {
+  return Boolean(latest?.reply || (Array.isArray(state.session?.completedHints) && state.session.completedHints.length));
 }
 
 function replyMessage(reply) {
@@ -687,8 +689,8 @@ function helpTemplate() {
   const options = helpOptions();
   const adaptive = ["prepared", "adaptive"].includes(state.task?.helpOptionsSource);
   const selectedId = asText(state.formDrafts.help?.selectedOptionId);
-  const latestMessage = helpLatestMessage();
-  const hasHint = helpHasHint();
+  const latest = latestHelpReply();
+  const hasHint = helpHasHint(latest);
   const canCheck = hasHint || (adaptive && !options.length);
   const showEvaluationFeedback = state.lastHelpAction && state.evaluation && asText(state.evaluation.feedback) && state.lastHelpAction !== "hint";
   const inputDraft = state.formDrafts.help || {};
@@ -696,9 +698,11 @@ function helpTemplate() {
   const canSubmit = Boolean(selectedId || inputDraft.text || state.answerImages.help);
   const exhausted = Boolean(state.session?.helpExhausted || state.session?.hintsExhausted || hintsUsed >= 3);
   const helpLevels = ["第一级求助", "第二级求助", "第三级求助"];
+  const helpLabel = Object.hasOwn(HELP_APPROACH_LABELS, latest?.approach) ? HELP_APPROACH_LABELS[latest.approach]
+    : hintsUsed ? `${helpLevels[Math.min(3, hintsUsed) - 1]}的引导问题` : "思阶的引导问题";
   return `<section class="stage-card help-stage-card">
     <div class="help-heading-row"><h3 id="helpStageHeading" tabindex="-1">${exhausted ? "求助回顾" : helpLevels[hintsUsed]}</h3></div>
-    ${latestMessage ? `<div class="help-latest" role="status"><div class="help-latest-label"><span class="evaluation-dot" aria-hidden="true"></span><strong>${hintsUsed ? `${helpLevels[Math.min(3, hintsUsed) - 1]}的引导问题` : "思阶的引导问题"}</strong></div><p>${escapeHtml(latestMessage)}</p></div>` : ""}
+    ${latest?.reply ? `<div class="help-latest" role="status"><div class="help-latest-label"><span class="evaluation-dot" aria-hidden="true"></span><strong>${helpLabel}</strong></div><p>${escapeHtml(latest.reply)}</p></div>` : ""}
     ${showEvaluationFeedback ? `<div class="help-feedback" role="status"><p>${escapeHtml(state.evaluation.feedback)}</p>${asText(state.evaluation.nextPrompt) ? `<span>${escapeHtml(state.evaluation.nextPrompt)}</span>` : ""}</div>` : ""}
     <form id="helpForm" class="field-stack" novalidate>
       <fieldset class="help-options-field choice-field">
@@ -931,6 +935,7 @@ function summaryMarkup(summary) {
 
 const OUTCOME_STATUS_LABELS = Object.freeze({
   independent: "独立通过",
+  retry_passed: "反馈后通过",
   recognized: "点选正确",
   recorded: "已记录",
   assisted: "辅助继续",
@@ -964,9 +969,9 @@ function learningOutcomeMarkup(outcome = state.learningOutcome) {
     const stageKey = asText(item.key || item.stage || item.step || item.name).toLowerCase();
     const stageName = asText(item.label || item.name || item.stage || item.step, OUTCOME_STAGE_LABELS[stageKey] || `阶段${index + 1}`);
     const stageStatusKey = asText(item.status).toLowerCase();
-    const stageStatus = OUTCOME_STATUS_LABELS[stageStatusKey] || asText(item.statusLabel || item.status, "状态待确认");
+    const stageStatus = asText(item.statusLabel, OUTCOME_STATUS_LABELS[stageStatusKey] || asText(item.status, "状态待确认"));
     const stageDescription = asText(item.description || item.reason || item.detail);
-    const tone = ["independent", "assisted", "pending", "review_required"].includes(stageStatusKey) ? ` is-${stageStatusKey}` : "";
+    const tone = ["independent", "retry_passed", "assisted", "pending", "review_required"].includes(stageStatusKey) ? ` is-${stageStatusKey}` : "";
     return `<div class="outcome-stage${tone}"><strong>${escapeHtml(stageName)}</strong><span class="outcome-status">${escapeHtml(stageStatus)}</span>${stageDescription ? `<p>${escapeHtml(stageDescription)}</p>` : ""}</div>`;
   }).join("");
   return `<section class="learning-outcome" aria-labelledby="learningOutcomeHeading">
