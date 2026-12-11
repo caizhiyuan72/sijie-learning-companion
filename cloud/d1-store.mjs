@@ -401,6 +401,79 @@ export class D1Store {
       ...rowPayload(row, {})
     }));
   }
+
+  async v2Rounds() {
+    const rows = await this._all("SELECT payload FROM v2_rounds ORDER BY updated_at ASC");
+    return rows.map(row => rowPayload(row)).filter(Boolean);
+  }
+
+  async v2Round(id) {
+    const row = await this._first("SELECT payload FROM v2_rounds WHERE id = ?", String(id || ""));
+    return rowPayload(row);
+  }
+
+  async saveV2Round(round) {
+    const value = round || {};
+    const id = String(value.id || "");
+    if (!id) throw new TypeError("v2 单局记录缺少 id。");
+    await this._run(
+      "INSERT INTO v2_rounds (id, player_id, mode, updated_at, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET player_id = excluded.player_id, mode = excluded.mode, updated_at = excluded.updated_at, payload = excluded.payload",
+      id,
+      String(value.playerId || ""),
+      String(value.mode || ""),
+      timestamp(value.updatedAt),
+      json(value)
+    );
+    return value;
+  }
+
+  async v2Challenges() {
+    const rows = await this._all("SELECT payload FROM v2_challenges ORDER BY updated_at DESC");
+    return rows.map(row => rowPayload(row)).filter(Boolean);
+  }
+
+  async v2Challenge(code) {
+    const row = await this._first("SELECT payload FROM v2_challenges WHERE code = ?", String(code || ""));
+    return rowPayload(row);
+  }
+
+  async saveV2Challenge(challenge) {
+    const value = challenge || {};
+    const code = String(value.code || "");
+    if (!code) throw new TypeError("v2 挑战卡缺少 code。");
+    await this._run(
+      "INSERT INTO v2_challenges (code, creator_player_id, updated_at, payload) VALUES (?, ?, ?, ?) ON CONFLICT(code) DO UPDATE SET creator_player_id = excluded.creator_player_id, updated_at = excluded.updated_at, payload = excluded.payload",
+      code,
+      String(value.creatorPlayerId || ""),
+      timestamp(value.updatedAt || value.createdAt),
+      json(value)
+    );
+    return value;
+  }
+
+  async v2Profiles() {
+    const rows = await this._all("SELECT payload FROM v2_profiles ORDER BY updated_at DESC");
+    return rows.map(row => rowPayload(row)).filter(Boolean);
+  }
+
+  async v2Profile(playerId) {
+    const row = await this._first("SELECT payload FROM v2_profiles WHERE player_id = ?", String(playerId || ""));
+    return rowPayload(row);
+  }
+
+  async saveV2Profile(profile) {
+    const value = profile || {};
+    const playerId = String(value.playerId || "");
+    if (!playerId) throw new TypeError("v2 档案缺少 playerId。");
+    await this._run(
+      "INSERT INTO v2_profiles (player_id, snapshot_token, updated_at, payload) VALUES (?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET snapshot_token = excluded.snapshot_token, updated_at = excluded.updated_at, payload = excluded.payload",
+      playerId,
+      String(value.snapshotToken || ""),
+      timestamp(value.updatedAt),
+      json(value)
+    );
+    return value;
+  }
 }
 
 export const SCHEMA_STATEMENTS = [
@@ -418,7 +491,13 @@ export const SCHEMA_STATEMENTS = [
   "CREATE TABLE IF NOT EXISTS uploads (filename TEXT PRIMARY KEY, extension TEXT NOT NULL, content_type TEXT NOT NULL, created_at INTEGER NOT NULL, data BLOB NOT NULL DEFAULT X'', byte_length INTEGER NOT NULL, chunk_size INTEGER NOT NULL, chunk_count INTEGER NOT NULL, storage TEXT NOT NULL DEFAULT 'd1')",
   "CREATE INDEX IF NOT EXISTS uploads_created_at_idx ON uploads(created_at)",
   "CREATE TABLE IF NOT EXISTS upload_chunks (filename TEXT NOT NULL, chunk_index INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (filename, chunk_index), FOREIGN KEY (filename) REFERENCES uploads(filename) ON DELETE CASCADE)",
-  "CREATE INDEX IF NOT EXISTS upload_chunks_filename_idx ON upload_chunks(filename, chunk_index)"
+  "CREATE INDEX IF NOT EXISTS upload_chunks_filename_idx ON upload_chunks(filename, chunk_index)",
+  "CREATE TABLE IF NOT EXISTS v2_rounds (id TEXT PRIMARY KEY, player_id TEXT NOT NULL, mode TEXT NOT NULL, updated_at INTEGER NOT NULL, payload TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS v2_rounds_player_idx ON v2_rounds(player_id, updated_at)",
+  "CREATE TABLE IF NOT EXISTS v2_challenges (code TEXT PRIMARY KEY, creator_player_id TEXT NOT NULL, updated_at INTEGER NOT NULL, payload TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS v2_challenges_creator_idx ON v2_challenges(creator_player_id, updated_at)",
+  "CREATE TABLE IF NOT EXISTS v2_profiles (player_id TEXT PRIMARY KEY, snapshot_token TEXT NOT NULL, updated_at INTEGER NOT NULL, payload TEXT NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS v2_profiles_token_idx ON v2_profiles(snapshot_token)"
 ];
 
 export const SCHEMA_SQL = `${SCHEMA_STATEMENTS.map(statement => `${statement};`).join("\n")}\n`;

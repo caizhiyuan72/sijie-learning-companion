@@ -11,7 +11,8 @@
     "test:help-ui": "node tests/browser-help.mjs"
   },
   "dependencies": {
-    "katex": "0.16.22"
+    "katex": "0.16.22",
+    "mathjs": "^15.3.0"
   },
   "engines": {
     "node": ">=22"

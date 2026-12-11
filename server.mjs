@@ -1,4 +1,5 @@
 import { advanceHelpOptions, resolveHelpSelection } from "./lib/help-options.mjs";
+import { handleV2Api, isV2ApiPath } from "./lib/v2/api-handler.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "./lib/help-request.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { summarizeSession } from "./lib/teacher-summary.mjs";
@@ -391,6 +392,18 @@ function requestFailure(error, req, fallbackStep = "server") {
 }
 
 async function handleApi(req, res, url) {
+  if (isV2ApiPath(url.pathname)) {
+    const body = req.method === "POST" || req.method === "PUT" ? await readBody(req) : {};
+    const handled = await handleV2Api({
+      method: req.method,
+      pathname: url.pathname,
+      searchParams: url.searchParams,
+      body,
+      store,
+      model
+    });
+    if (handled) return send(res, handled.status, handled.body);
+  }
   if (req.method === "GET" && url.pathname === "/api/teacher/sessions") {
     if (!teacherAuthorized(req)) return send(res, 403, { error: "教师口令不正确，或远程访问尚未配置 TEACHER_TOKEN。", code: "TEACHER_AUTH_REQUIRED", requestId: req.requestId });
     const tasks = await store.tasks();
@@ -791,9 +804,16 @@ createServer(async (req, res) => {
       "/vendor/katex.min.js": join(root, "node_modules/katex/dist/katex.min.js"),
       "/vendor/auto-render.min.js": join(root, "node_modules/katex/dist/contrib/auto-render.min.js")
     };
-    const relative = url.pathname === "/" ? "index.html" : ["/teacher", "/teacher/"].includes(url.pathname) ? "teacher.html" : url.pathname.slice(1);
-    const publicFile = ["index.html", "app.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
+    const relative = url.pathname === "/" || url.pathname.startsWith("/c/") || url.pathname.startsWith("/snapshot/")
+      ? "index.html"
+      : ["/classic", "/classic/", "/classic.html"].includes(url.pathname)
+        ? "classic.html"
+        : ["/teacher", "/teacher/"].includes(url.pathname)
+          ? "teacher.html"
+          : url.pathname.slice(1);
+    const publicFile = ["index.html", "classic.html", "app.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
       || /^assets\/[A-Za-z0-9_.-]+$/.test(relative)
+      || /^web\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:js|mjs|css|svg)$/.test(relative)
       || /^vendor\/fonts\/[A-Za-z0-9_.-]+$/.test(relative);
     if (!publicFile && !vendor[url.pathname] && !url.pathname.startsWith("/runtime-uploads/")) return send(res, 404, "Not found", "text/plain; charset=utf-8");
     const uploadName = url.pathname.startsWith("/runtime-uploads/") ? basename(url.pathname) : "";

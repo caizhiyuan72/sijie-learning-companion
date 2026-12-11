@@ -11,10 +11,11 @@ await mkdir(publicDir, { recursive: true });
 
 // Keep the Worker asset bundle deliberately allow-listed. In particular, do
 // not copy server.mjs, lib/, data/, .env, tests/, or evaluation artifacts.
-for (const file of ["index.html", "app.js", "styles.css", "teacher.html", "teacher.js"]) {
+for (const file of ["index.html", "classic.html", "app.js", "styles.css", "teacher.html", "teacher.js"]) {
   await cp(join(appDir, file), join(publicDir, file));
 }
 await cp(join(appDir, "assets"), join(publicDir, "assets"), { recursive: true });
+await cp(join(appDir, "web"), join(publicDir, "web"), { recursive: true });
 
 const vendorDir = join(publicDir, "vendor");
 await mkdir(vendorDir, { recursive: true });
@@ -39,6 +40,21 @@ app = app.replace(/function bindAiConfigForm\(\) \{[\s\S]*?\n\}\n\nfunction bind
 function bindDraftForm`);
 app = app.replace(/pill\.querySelector\("span:last-child"\)\.textContent = configured \? "AI服务可用" : "AI服务暂不可用 · 请填写密钥";/, `pill.querySelector("span:last-child").textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请联系管理员";`);
 await writeFile(appPath, app);
+
+// Also strip the local-only DeepSeek key form from the v2 cloud bundle
+const v2HomePath = join(publicDir, "web", "features", "home-entry.js");
+let v2Home = await readFile(v2HomePath, "utf8");
+v2Home = v2Home.replace(/function aiConfigTemplate\(modelStatus\) \{[\s\S]*?\n\}\n\nfunction bindAiConfigForm/, `function aiConfigTemplate() {\n  return "";\n}\n\nfunction bindAiConfigForm`);
+v2Home = v2Home.replace(/function bindAiConfigForm\(root, onStatusChange\) \{[\s\S]*?\n\}\n\n\/\*\*/, `function bindAiConfigForm() {}\n\n/**`);
+await writeFile(v2HomePath, v2Home);
+
+const v2MainPath = join(publicDir, "web", "main.js");
+let v2Main = await readFile(v2MainPath, "utf8");
+v2Main = v2Main.replace(
+  `textEl.textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请填写密钥";`,
+  `textEl.textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请联系管理员";`
+);
+await writeFile(v2MainPath, v2Main);
 
 const teacherHtmlPath = join(publicDir, "teacher.html");
 let teacherHtml = await readFile(teacherHtmlPath, "utf8");

@@ -80,3 +80,32 @@ CREATE TABLE IF NOT EXISTS upload_chunks (
 );
 
 CREATE INDEX IF NOT EXISTS upload_chunks_filename_idx ON upload_chunks(filename, chunk_index);
+
+-- v2 Thinking Laboratory incremental tables (safe alongside v1 data)
+CREATE TABLE IF NOT EXISTS v2_rounds (
+  id TEXT PRIMARY KEY,
+  player_id TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS v2_rounds_player_idx ON v2_rounds(player_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS v2_challenges (
+  code TEXT PRIMARY KEY,
+  creator_player_id TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS v2_challenges_creator_idx ON v2_challenges(creator_player_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS v2_profiles (
+  player_id TEXT PRIMARY KEY,
+  snapshot_token TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS v2_profiles_token_idx ON v2_profiles(snapshot_token);

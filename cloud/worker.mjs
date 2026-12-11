@@ -1,4 +1,5 @@
 import { advanceHelpOptions, helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
+import { handleV2Api, isV2ApiPath } from "../lib/v2/api-handler.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "../lib/help-request.mjs";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { normalizeProblemAnalysis, taskToPublic } from "../lib/task-schema.mjs";
@@ -252,6 +253,18 @@ class WorkerModel extends DeepSeekClient {
 
 async function handleApi(request, env, store, model, url) {
   if (!isSameOrigin(request)) return json(403, { error: "请求来源不受支持。", code: "BAD_ORIGIN" });
+  if (isV2ApiPath(url.pathname)) {
+    const body = request.method === "POST" || request.method === "PUT" ? await readJson(request) : {};
+    const handled = await handleV2Api({
+      method: request.method,
+      pathname: url.pathname,
+      searchParams: url.searchParams,
+      body,
+      store,
+      model
+    });
+    if (handled) return json(handled.status, handled.body);
+  }
   if (request.method === "GET" && url.pathname === "/api/status") {
     const status = await model.status();
     return json(200, { configured: status.configured, available: status.available, model: status.model, mode: status.mode });
@@ -577,13 +590,17 @@ function uploadContentType(pathname) {
 // /teacher by ASSETS; keep both URLs inside the Worker allow-list and fetch
 // the canonical asset path so the redirect cannot fall into our 404 branch.
 function canonicalAssetPath(pathname) {
-  return pathname === "/teacher.html" || pathname === "/teacher/" ? "/teacher" : pathname;
+  if (pathname === "/teacher.html" || pathname === "/teacher/") return "/teacher";
+  if (pathname === "/classic.html" || pathname === "/classic/") return "/classic";
+  if (pathname.startsWith("/c/") || pathname.startsWith("/snapshot/")) return "/";
+  return pathname;
 }
 
 function isAllowedAsset(pathname) {
   const canonical = canonicalAssetPath(pathname);
-  return canonical === "/" || ["/index.html", "/app.js", "/styles.css", "/teacher", "/teacher.js", "/vendor/katex.min.css", "/vendor/katex.min.js", "/vendor/auto-render.min.js"].includes(canonical)
+  return canonical === "/" || ["/index.html", "/classic", "/app.js", "/styles.css", "/teacher", "/teacher.js", "/vendor/katex.min.css", "/vendor/katex.min.js", "/vendor/auto-render.min.js"].includes(canonical)
     || /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname)
+    || /^\/web\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:js|mjs|css|svg)$/.test(pathname)
     || /^\/vendor\/fonts\/[A-Za-z0-9_.-]+$/.test(pathname);
 }
 
@@ -623,7 +640,7 @@ export function createWorker({ storeFactory = env => new D1Store(env.DB, { bucke
         if (url.pathname.startsWith("/api/")) {
           const limited = await enforceRateLimit(request, env, url);
           if (limited) return limited;
-          if (url.pathname.startsWith("/api/session") || url.pathname.startsWith("/api/teacher/knowledge")) await initializeKnowledge(store);
+          if (url.pathname.startsWith("/api/session") || url.pathname.startsWith("/api/teacher/knowledge") || url.pathname.startsWith("/api/v2/")) await initializeKnowledge(store);
           const model = await modelFactory(env, request);
           model.knowledgeProvider = context => retrieveKnowledge(store, context);
           return await handleApi(request, env, store, model, url);

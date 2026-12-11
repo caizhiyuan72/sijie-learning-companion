@@ -1,0 +1,431 @@
+/*
+ * Minimal additive styles for v2 single-entry apprentice flow.
+ * Strictly inherits the original Sijie design tokens from /styles.css:
+ *   --primary (#0f766e), --primary-dark (#115e59), --primary-soft (#dff4ef),
+ *   --ink (#173f3b), --text (#294744), --muted (#607572), --line (#cfe1de),
+ *   --surface (#ffffff), --background (#f4faf8).
+ * Zero rainbow colors, zero gradients, zero gamified pills.
+ */
+
+.sijie-loading {
+  padding: 64px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Two-column original Sijie layout on desktop, clean single-column on mobile */
+.sijie-shell {
+  min-height: calc(100vh - 77px);
+  display: grid;
+  grid-template-columns: minmax(300px, 36%) minmax(0, 1fr);
+}
+.sijie-sidebar {
+  padding: clamp(24px, 3.6vw, 48px);
+  background: #e9f6f2;
+  border-right: 1px solid var(--line);
+}
+.sijie-workspace {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: clamp(24px, 3.6vw, 48px);
+}
+
+/* Home cold-start single daily micro-puzzle card (calm Sijie aesthetic) */
+.daily-sample-box {
+  margin-top: 22px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+}
+.daily-sample-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.daily-sample-box h4 {
+  margin: 4px 0 8px;
+  font-size: 16px;
+  color: var(--ink);
+}
+.daily-sample-box p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Minimal 4-dot progress indicator (no text pressure) */
+.sijie-flow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.sijie-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sijie-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: width 0.2s var(--ease), background 0.2s var(--ease);
+}
+.sijie-dot.is-done {
+  background: #84beb6;
+}
+.sijie-dot.is-current {
+  width: 24px;
+  background: var(--primary);
+}
+
+/* In-place expanding stage blocks inside .stage-card */
+.sijie-section {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  animation: card-in 0.24s var(--ease);
+}
+.sijie-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.sijie-section-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+/* Calm XiaoJie note box (reuses original .thinking-boundary palette) */
+.apprentice-note {
+  margin: 0 0 16px;
+  padding: 13px 15px;
+  border-left: 3px solid var(--primary);
+  border-radius: 0 12px 12px 0;
+  background: #eff9f6;
+  color: var(--text);
+  font-size: 14.5px;
+}
+.apprentice-note strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--primary-dark);
+  font-size: 13px;
+}
+.apprentice-note.is-crashed {
+  border-left-color: var(--accent);
+  background: #fffbef;
+}
+.apprentice-note.is-passed {
+  border-left-color: var(--success);
+  background: #f2fbf4;
+}
+
+/* 2 Intuition Bet options */
+.bet-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.bet-option-btn {
+  text-align: left;
+  min-height: 52px;
+  padding: 12px 14px;
+  border: 1px solid #aec9c5;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 600;
+  transition: border-color 0.16s, background 0.16s;
+}
+.bet-option-btn:hover {
+  border-color: var(--primary);
+  background: #f5fbf9;
+}
+.bet-option-btn.is-picked {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 700;
+}
+
+/* Clickable 3-step apprentice draft + structured helpOptions chips */
+.draft-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.draft-row-btn {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #f8fbfa;
+  color: var(--ink);
+  font-size: 14.5px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.draft-row-btn:hover {
+  border-color: #9fc8c1;
+  background: var(--surface);
+}
+.draft-row-btn.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.draft-row-btn.is-caught {
+  border-color: var(--success);
+  background: #f2fbf4;
+}
+.draft-step-no {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid #9fc8c1;
+  background: var(--surface);
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex: 0 0 22px;
+  margin-top: 2px;
+}
+.draft-row-btn.is-selected .draft-step-no,
+.draft-row-btn.is-caught .draft-step-no {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.option-chips {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.option-chip-btn {
+  width: 100%;
+  text-align: left;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.option-chip-btn:hover {
+  border-color: var(--primary);
+  background: #f5fbf9;
+}
+.option-chip-btn.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 700;
+}
+
+/* Collapsible full solution */
+.sijie-details {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8fbfa;
+  padding: 11px 14px;
+  margin: 10px 0 16px;
+}
+.sijie-details summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--primary-dark);
+  font-size: 14.5px;
+}
+.sijie-details ol {
+  margin: 10px 0 4px;
+  padding-left: 20px;
+  color: var(--text);
+  font-size: 14.5px;
+}
+.sijie-details li { margin-bottom: 6px; }
+
+/* Calm monochrome SVG sandbox container */
+.sijie-sandbox {
+  margin: 14px 0 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #f8fcfb;
+}
+.sijie-sandbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+.sijie-svg-frame {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.sijie-svg-frame svg { display: block; width: 100%; height: auto; }
+
+.sijie-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.sijie-slider-item {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.sijie-slider-item label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.sijie-slider-item input[type="range"] {
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
+}
+
+.sijie-probe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.sijie-probe-cell {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.sijie-probe-cell.is-hit {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.sijie-probe-cell.is-over {
+  border-color: #e6b8b3;
+  background: var(--danger-soft);
+}
+.sijie-probe-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.sijie-probe-val { font-size: 18px; font-weight: 800; color: var(--ink); margin-top: 2px; }
+.sijie-probe-warn { font-size: 12px; color: var(--danger); font-weight: 700; margin-top: 2px; }
+.sijie-probe-ok { font-size: 12px; color: var(--primary-dark); font-weight: 700; margin-top: 2px; }
+
+/* Bottom dock & inline mutation */
+.sijie-dock {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sijie-mutate-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+.sijie-mutate-row input { flex: 1 1 220px; }
+
+/* BlindSpot summary panel */
+.sijie-blindspot {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.sijie-blindspot-item {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--primary);
+  border-radius: 0 10px 10px 0;
+  background: #f4faf8;
+}
+
+.ai-config summary span { white-space: nowrap; }
+.stepper.stepper-4 { grid-template-columns: repeat(4, 1fr); margin: 18px 0 24px; }
+.stepper.stepper-4 li { align-items: center; }
+.stepper.stepper-4 b { position: relative; z-index: 1; width: fit-content; padding-right: 8px; background: var(--background); }
+.guided-step-card {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #f8fcfb;
+  margin-bottom: 14px;
+}
+.guided-step-card.is-done {
+  border-color: #b9dfc6;
+  background: #f2fbf4;
+}
+.guided-takeaway {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--primary);
+  background: #ffffff;
+  border-radius: 0 8px 8px 0;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.tutor-help-box {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+a.ghost {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: #f8fbfa;
+  font-weight: 800;
+}
+a.ghost:hover { border-color: #9fc8c1; background: #eef7f5; }
+
+@media (max-width: 860px) {
+  .sijie-shell { grid-template-columns: 1fr; }
+  .sijie-sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 20px 16px; }
+  .sijie-workspace { padding: 20px 16px; }
+  .bet-options { grid-template-columns: 1fr; }
+}
