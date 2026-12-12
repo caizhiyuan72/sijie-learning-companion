@@ -15,9 +15,16 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") menu.open = false;
 });
+const statusLabel = document.querySelector("#status");
 apiFetch("/api/status")
-  .then((s) => (document.querySelector("#status").textContent = s.configured ? "AI 已配置" : "内置题库可用"))
-  .catch(() => {});
+  .then(async (s) => {
+    statusLabel.textContent = s.configured ? "AI 已配置" : "内置题库可用";
+    if (s.localConfig) {
+      const { connectDialog } = await import("./features/local-config.js");
+      connectDialog(menu, statusLabel, s);
+    }
+  })
+  .catch(() => { statusLabel.textContent = "连接状态暂不可用"; });
 let generation = 0;
 async function route() {
   const here = ++generation;

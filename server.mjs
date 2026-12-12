@@ -358,6 +358,18 @@ function isLocalRequest(req) {
   return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 }
 
+function canConfigureAI(req) {
+  return isLocalRequest(req) && isSameOrigin(req)
+    && /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host || "");
+}
+
+async function publicAIStatus(req) {
+  const { configured, available, model: name, mode, keyStoredIn } = await model.status();
+  return { configured, available, model: name, mode,
+    ...(canConfigureAI(req) ? { localConfig: true, temporaryKey: keyStoredIn === "server-memory" } : {})
+  };
+}
+
 function isSameOrigin(req) {
   const origin = String(req.headers.origin || "");
   if (!origin) return true;
@@ -433,26 +445,24 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/status") {
-    const status = await model.status();
-    return send(res, 200, { configured: status.configured, available: status.available, model: status.model, mode: status.mode });
+    return send(res, 200, await publicAIStatus(req));
   }
 
-  if (req.method === "POST" && url.pathname === "/api/ai/config") {
-    if (!isLocalRequest(req) || !isSameOrigin(req)) {
+  if (["POST", "DELETE"].includes(req.method) && url.pathname === "/api/ai/config") {
+    if (!canConfigureAI(req)) {
       return send(res, 403, { error: "网页密钥设置只允许从本机页面操作。", code: "LOCAL_CONFIG_ONLY" });
     }
-    const body = await readBody(req, 4096);
-    const previousKey = model.runtimeKey;
-    model.setRuntimeKey(body.apiKey);
-    try {
-      await model.checkConnection();
-    } catch (error) {
-      if (previousKey) model.setRuntimeKey(previousKey);
-      else model.clearRuntimeKey();
-      throw error;
+    if (req.method === "DELETE") {
+      model.clearRuntimeKey();
+      return send(res, 200, await publicAIStatus(req));
     }
-    const status = await model.status();
-    return send(res, 200, { configured: true, available: true, model: status.model, mode: status.mode });
+    const body = await readBody(req, 4096);
+    // Keep the active connection untouched until the candidate has passed a real test.
+    const candidate = new DeepSeekClient(root);
+    candidate.setRuntimeKey(body.apiKey);
+    await candidate.checkConnection();
+    model.setRuntimeKey(candidate.runtimeKey);
+    return send(res, 200, await publicAIStatus(req));
   }
 
   if (req.method === "POST" && url.pathname === "/api/problem/analyze") {

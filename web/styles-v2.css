@@ -163,15 +163,46 @@ summary::-webkit-details-marker {
   padding: 8px;
 }
 #menu a,
+#openDeepSeek,
 #menu small {
   justify-content: flex-start;
   padding: 6px 12px;
   border-radius: 7px;
 }
 #menu a:hover,
+#openDeepSeek:hover,
 .upload:hover {
   background: var(--mint);
 }
+#openDeepSeek {
+  color: var(--jade);
+  font-weight: 650;
+}
+#deepseek {
+  color: var(--ink);
+  width: min(430px, calc(100% - 28px));
+  max-height: 90dvh;
+  padding: 20px clamp(18px, 4vw, 28px) 26px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 20px 80px #103f3630;
+}
+#deepseek::backdrop {
+  background: #102e2759;
+  backdrop-filter: blur(4px);
+}
+#deepseek .close { width: 44px; border-radius: 50%; margin-right: -10px; }
+#deepseek .close:hover { background: var(--paper); }
+#deepseek p { font-size: 14px; color: var(--muted); margin: 12px 0 18px; }
+#deepseek .ds-model { margin-top: 0; }
+#deepseek label { font-size: 15px; font-weight: 650; }
+#deepseek a, #deepseek [role="status"] { color: var(--jade); }
+#deepseek [role="status"]:empty { display: none; }
+#deepseek [role="status"].error { color: #a03b20; }
+#ds-key { display: block; width: 100%; border: 1px solid #bccfc5; border-radius: 11px; padding: 12px; }
+#ds-key:focus-visible { outline: 3px solid var(--mint); border-color: var(--jade); outline-offset: 0; }
+#deepseek form button { width: 100%; }
+#deepseek .clear { color: var(--muted); margin-top: 6px; }
 nav a:hover,
 summary:hover,
 .section button:hover {

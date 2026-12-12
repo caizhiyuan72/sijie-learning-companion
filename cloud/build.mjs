@@ -15,7 +15,10 @@ for (const file of ["index.html", "classic.html", "app.js", "styles.css", "teach
   await cp(join(appDir, file), join(publicDir, file));
 }
 await cp(join(appDir, "assets"), join(publicDir, "assets"), { recursive: true });
-await cp(join(appDir, "web"), join(publicDir, "web"), { recursive: true });
+await cp(join(appDir, "web"), join(publicDir, "web"), {
+  recursive: true,
+  filter: source => source !== join(appDir, "web", "features", "local-config.js")
+});
 
 const vendorDir = join(publicDir, "vendor");
 await mkdir(vendorDir, { recursive: true });

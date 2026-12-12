@@ -1044,6 +1044,13 @@ test("没有API密钥时识题明确失败且不伪装成演示成功", async ()
     assert.equal(configured.response.status, 200);
     assert.equal(configured.body.configured, true);
     assert.equal(JSON.stringify(configured.body).includes(fakeKey), false);
+    assert.equal(configured.body.localConfig, true);
+    assert.equal(configured.body.temporaryKey, true);
+    const failedReplacement = await request("/api/ai/config", {
+      method: "POST", body: JSON.stringify({ apiKey: "invalid-test-replacement" })
+    }, noKeyBase);
+    assert.ok(failedReplacement.response.status >= 400);
+    assert.equal(JSON.stringify(failedReplacement.body).includes("invalid-test-replacement"), false);
 
     const afterConfig = await request("/api/problem/analyze", {
       method: "POST",
@@ -1051,6 +1058,10 @@ test("没有API密钥时识题明确失败且不伪装成演示成功", async ()
     }, noKeyBase);
     assert.equal(afterConfig.response.status, 200);
     assert.ok(extractProblem(afterConfig.body).problemText);
+    const removed = await request("/api/ai/config", { method: "DELETE" }, noKeyBase);
+    assert.equal(removed.response.status, 200);
+    assert.equal(removed.body.temporaryKey, false);
+    assert.equal(removed.body.configured, false);
 
     const stored = await Promise.all([
       "problem-drafts.json",
