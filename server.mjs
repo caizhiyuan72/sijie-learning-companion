@@ -811,6 +811,9 @@ createServer(async (req, res) => {
         : ["/teacher", "/teacher/"].includes(url.pathname)
           ? "teacher.html"
           : url.pathname.slice(1);
+    if (/^vendor\/fonts\/KaTeX_[a-zA-Z0-9_-]+\.(?:woff2?|ttf)$/.test(relative)) {
+      vendor[url.pathname] = join(root, "node_modules/katex/dist/fonts", basename(relative));
+    }
     const publicFile = ["index.html", "classic.html", "app.js", "styles.css", "teacher.html", "teacher.js"].includes(relative)
       || /^assets\/[A-Za-z0-9_.-]+$/.test(relative)
       || /^web\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:js|mjs|css|svg)$/.test(relative)

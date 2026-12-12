@@ -1,233 +1,179 @@
-import { apiFetch, escapeHtml, getPlayerId, showToast } from "../api.js";
-import { renderBlindSpotCard } from "./blind-spot-summary.js";
+import { apiFetch, escapeHtml as esc, showToast } from "../api.js";
+import { buddy, icon, scene } from "../art.js";
+import { timeline } from "./blind-spot-summary.js";
 
-async function compressImage(file) {
+const draft = { image: "", name: "", text: "", source: "" };
+try {
+  draft.text = sessionStorage.getItem("draft") || "";
+} catch {}
+const today = new Date();
+let index = Math.floor(
+  (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - Date.UTC(2026, 11, 12)) / 86400000,
+);
+async function compress(file) {
   const bitmap = await createImageBitmap(file);
-  const maxSide = 1600;
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const k = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.84);
+  canvas.width = Math.round(bitmap.width * k);
+  canvas.height = Math.round(bitmap.height * k);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.88);
 }
-
-function aiConfigTemplate(modelStatus) {
-  const configured = Boolean(modelStatus?.configured);
-  return `<details class="ai-config"${configured ? "" : " open"}>
-    <summary><span>AI连接设置</span><small>${configured ? "DeepSeek 服务已可用，需要时可更换密钥" : "填写 DeepSeek API 密钥（不填也可先用确定性引擎体验）"}</small></summary>
-    <form id="aiConfigForm" class="field-stack" novalidate>
-      <label for="apiKeyInput">DeepSeek API密钥 <small>仅保存在本机服务的当前运行内存中，不写入浏览器、学习记录或日志。</small></label>
-      <div class="secret-input-row">
-        <input id="apiKeyInput" name="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴你的 DeepSeek API 密钥" required>
-        <button class="ghost small-button" id="toggleApiKey" type="button" aria-controls="apiKeyInput" aria-pressed="false">显示</button>
-      </div>
-      <div class="form-actions"><span class="helper">通过网页填写的密钥会在服务重启后清除。</span><button class="secondary" type="submit">保存并检查连接</button></div>
+export function home(root, records, begin, active) {
+  root.innerHTML = `<div class="home">
+    <div class="hello"><div><h1>今天，想弄懂<span>什么</span>？</h1><p>有些数学题，换个角度就明白了。</p></div>${buddy()}</div>
+    <form class="composer">
+      <div id="note" hidden></div>
+      <textarea maxlength="4000" rows="3" aria-label="题目文字" placeholder="把你正在思考的数学题放在这里，或粘贴一张题图…"></textarea>
+      <div id="preview"></div>
+      <div class="row"><button type="button" class="upload">${icon("image")}添加题图</button>
+      <input hidden type="file" accept="image/jpeg,image/png,image/webp">
+      <button class="primary">开始思考 ${icon("arrow")}</button></div>
     </form>
-  </details>`;
-}
-
-function bindAiConfigForm(root, onStatusChange) {
-  const form = root.querySelector("#aiConfigForm");
-  if (!form) return;
-  const input = form.querySelector("#apiKeyInput");
-  const toggle = form.querySelector("#toggleApiKey");
-  toggle?.addEventListener("click", () => {
-    const shown = input.type === "text";
-    input.type = shown ? "password" : "text";
-    toggle.textContent = shown ? "显示" : "隐藏";
-    toggle.setAttribute("aria-pressed", String(!shown));
-  });
-  form.addEventListener("submit", async e => {
-    e.preventDefault();
-    const apiKey = input.value.trim();
-    if (!apiKey) return showToast("请先粘贴 DeepSeek API 密钥。", true);
-    const btn = form.querySelector("button[type=submit]");
-    btn.disabled = true;
-    btn.textContent = "正在验证连接…";
+    <div class="section row"><h2>${icon("spark")}今日探索</h2><button id="swap">${icon("swap")} 换一道</button></div>
+    <div id="daily"></div>
+    ${records.length ? `<div class="section row"><h2>${icon("book")}最近的思考</h2><a href="#/history">全部足迹 ${icon("arrow")}</a></div>${timeline(records.slice(0, 3))}` : ""}
+  </div>`;
+  const $ = (s) => root.querySelector(s);
+  const text = $("textarea"),
+    file = $("input"),
+    note = $("#note"),
+    primary = $(".primary"),
+    preview = $("#preview");
+  let confirmed = false,
+    busy = false;
+  function lock(value) {
+    busy = value;
+    for (const btn of root.querySelectorAll("button,input,textarea")) btn.disabled = value;
+    primary.innerHTML =
+      (busy ? "正在整理…" : confirmed ? "确认题意，开始" : draft.image ? "识别题目" : "开始思考") +
+      icon("arrow");
+  }
+  function previewImage() {
+    preview.innerHTML = draft.image
+      ? `<div><img src="${draft.image}" alt="已选题图"><span>${esc(draft.name)}</span><button type="button" aria-label="移除题图">${icon("close")}</button></div>`
+      : "";
+    if (draft.image)
+      preview.querySelector("button").onclick = () => {
+        draft.image = "";
+        previewImage();
+      };
+    confirmed = false;
+    note.hidden = true;
+    lock(false);
+  }
+  text.value = draft.text;
+  text.oninput = () => {
+    draft.text = text.value;
     try {
-      const res = await apiFetch("/api/ai/config", { method: "POST", body: { apiKey } });
-      input.value = "";
-      showToast("DeepSeek 连接已就绪。");
-      onStatusChange?.(res);
-    } catch (err) {
-      showToast(err.message || "连接检查失败，请核对密钥。", true);
-      btn.disabled = false;
-      btn.textContent = "保存并检查连接";
+      sessionStorage.setItem("draft", draft.text);
+    } catch {}
+  };
+  async function load(f) {
+    if (!f || busy) return;
+    lock(true);
+    try {
+      draft.image = await compress(f);
+      draft.source = text.value;
+      draft.name = f.name;
+      previewImage();
+    } catch {
+      showToast("图片读取失败，请选择 PNG、JPG 或 WebP。", true);
+    } finally {
+      file.value = "";
+      lock(false);
     }
-  });
-}
-
-/**
- * HomeEntry — Original Sijie two-column calm design + strict single entry
- * Left sidebar: problem overview & single cold-start micro-puzzle card
- * Right stage-card: DeepSeek AI config + single problem input (text + plain monochrome image upload)
- */
-export async function renderHomeEntry(root, { dailyIndex = 0, modelStatus = null, onStatusChange, onStartPayload, onBlindSpotUpdate, onSwitchDaily }) {
-  let dailyData = null;
-  let imageBase64 = null;
-  let imageName = "";
-
-  try {
-    dailyData = await apiFetch(
-      `/api/session/daily-puzzle?index=${dailyIndex}&playerId=${encodeURIComponent(getPlayerId())}`
-    );
-    if (dailyData.blindSpotSummary) onBlindSpotUpdate?.(dailyData.blindSpotSummary);
-  } catch (err) {
-    root.innerHTML = `<section class="sijie-workspace"><div class="stage-card"><p>加载失败：${escapeHtml(err.message)}</p></div></section>`;
-    return;
   }
-
-  const puzzle = dailyData.puzzle;
-  const summary = dailyData.blindSpotSummary;
-
-  function draw() {
-    root.innerHTML = `
-      <section class="sijie-shell" aria-label="学生学习端">
-        <aside class="sijie-sidebar" aria-label="今日微谜题与说明">
-          <div class="eyebrow">当前题目</div>
-          <div class="problem-empty">
-            <div class="empty-mark" aria-hidden="true">
-              <svg viewBox="0 0 32 32">
-                <path d="M7 7h18v18H7z" fill="none" stroke="currentColor" stroke-width="2"/>
-                <path d="m10 20 4-4 3 3 3-5 3 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <strong>等待输入题目</strong>
-            <span>在右侧粘贴或选择一道卡壳的初中数学题，或直接点击下方今日微谜题开始。</span>
-          </div>
-
-          <div class="daily-sample-box" id="dailyPuzzleCard">
-            <div class="daily-sample-head">
-              <span class="eyebrow">今日 3 分钟微谜题</span>
-              <button class="ghost small-button" type="button" id="swapDailyBtn">换一题</button>
-            </div>
-            <h4>${escapeHtml(puzzle.teaserTitle)}</h4>
-            <p>${escapeHtml(puzzle.teaserHook)}</p>
-            <button class="secondary small-button" type="button" id="startDailyBtn">直接从这道题开始</button>
-          </div>
-        </aside>
-
-        <section class="sijie-workspace">
-          <div class="stage-card">
-            <div class="stage-number">开始思考</div>
-            <h3>导入题目</h3>
-            <p class="stage-intro">贴入一道卡壳的数学题，先押 15 秒直觉，再帮同桌学徒小阶排查草稿中的漏洞。</p>
-
-            ${aiConfigTemplate(modelStatus)}
-
-            <form id="singleEntryForm" class="field-stack" novalidate>
-              <label for="mainProblemInput">题目文字
-                <textarea id="mainProblemInput" name="rawProblem" placeholder="例如：用 20 米长的篱笆，一面靠着长 10 米的墙，围成一个面积为 48 平方米的矩形菜园，求垂直于墙的边长 x。"></textarea>
-              </label>
-
-              <div class="image-picker">
-                <label class="drop-zone" for="mainImageInput">
-                  <span class="drop-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4 4 4M5 14v5h14v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                  </span>
-                  <span>
-                    <strong>选择题图（可选）</strong>
-                    <small>先用系统相机拍好，再从相册选择 PNG、JPG 或 WebP 图片；配置 DeepSeek 后自动识题。</small>
-                  </span>
-                  <input id="mainImageInput" type="file" accept="image/png,image/jpeg,image/webp">
-                </label>
-
-                <div class="upload-preview" id="problemUploadPreview" ${imageBase64 ? "" : "hidden"}>
-                  <img id="problemImagePreview" src="${imageBase64 || ""}" alt="题目图片预览">
-                  <span class="upload-status">${escapeHtml(imageName || "已选择题目图片")}</span>
-                  <button class="ghost small-button" id="clearImageBtn" type="button">移除图片</button>
-                </div>
-              </div>
-
-              <div class="form-actions">
-                <a class="ghost small-button" href="/classic" style="text-decoration:none;display:inline-flex;align-items:center;">原版五步模式</a>
-                <button class="primary" type="submit" id="startSessionBtn">交给小阶开始</button>
-              </div>
-            </form>
-          </div>
-
-          <div id="homeBlindSpotSlot"></div>
-        </section>
-      </section>
-    `;
-
-    bindAiConfigForm(root, nextStatus => {
-      modelStatus = nextStatus;
-      onStatusChange?.(nextStatus);
-      draw();
-    });
-
-    if (summary?.readyForReview) {
-      renderBlindSpotCard(root.querySelector("#homeBlindSpotSlot"), summary);
-    }
-
-    root.querySelector("#mainImageInput")?.addEventListener("change", async e => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const savedText = root.querySelector("#mainProblemInput")?.value || "";
-        imageBase64 = await compressImage(file);
-        imageName = file.name || "已选择题目图片";
-        showToast("题目图片已载入。");
-        draw();
-        const ta = root.querySelector("#mainProblemInput");
-        if (ta) ta.value = savedText;
-      } catch {
-        showToast("图片解析失败，请改选 PNG/JPG/WebP 或直接输入文字。", true);
-      }
-    });
-
-    root.querySelector("#clearImageBtn")?.addEventListener("click", () => {
-      const savedText = root.querySelector("#mainProblemInput")?.value || "";
-      imageBase64 = null;
-      imageName = "";
-      draw();
-      const ta = root.querySelector("#mainProblemInput");
-      if (ta) ta.value = savedText;
-    });
-
-    async function launch({ rawProblem = "", puzzleId = "" }) {
-      const btn = root.querySelector("#startSessionBtn");
-      const dailyBtn = root.querySelector("#startDailyBtn");
-      if (btn) { btn.disabled = true; btn.textContent = "正在整理题目…"; }
-      if (dailyBtn) dailyBtn.disabled = true;
-      try {
-        const payload = await apiFetch("/api/session/start", {
-          method: "POST",
-          body: {
-            rawProblem,
-            imageBase64: puzzleId ? null : imageBase64,
-            puzzleId,
-            playerId: getPlayerId()
-          }
-        });
-        onStartPayload(payload);
-      } catch (err) {
-        showToast(err.message, true);
-        if (btn) { btn.disabled = false; btn.textContent = "交给小阶开始"; }
-        if (dailyBtn) dailyBtn.disabled = false;
-      }
-    }
-
-    root.querySelector("#singleEntryForm")?.addEventListener("submit", e => {
+  previewImage();
+  $(".upload").onclick = () => file.click();
+  file.onchange = () => load(file.files[0]);
+  text.onpaste = (e) => {
+    if (e.clipboardData.files.length) {
       e.preventDefault();
-      const text = root.querySelector("#mainProblemInput")?.value.trim() || "";
-      if (!text && !imageBase64) {
-        showToast("请先输入题目文字、选择题目图片，或点击左侧今日微谜题。", true);
-        return;
+      load(e.clipboardData.files[0]);
+    }
+  };
+  const form = $("form");
+  form.ondragover = (e) => e.preventDefault();
+  form.ondrop = (e) => {
+    e.preventDefault();
+    load(e.dataTransfer.files[0]);
+  };
+  async function start(puzzleId) {
+    if (busy) return;
+    if (!puzzleId && !text.value.trim() && (!draft.image || confirmed)) {
+      text.focus();
+      return showToast("先写下题目或添加一张题图。");
+    }
+    lock(true);
+    try {
+      const review = await begin(
+        puzzleId ? { puzzleId } : { rawProblem: text.value, imageBase64: confirmed ? null : draft.image },
+      );
+      if (review) {
+        text.value = review.draft;
+        text.oninput();
+        note.hidden = false;
+        note.textContent = review.clarification;
+        confirmed = true;
+        text.rows = 6;
+        text.style.minHeight = "160px";
+        if (draft.image) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = "重新识别";
+          retry.onclick = () => {
+            text.value = draft.source;
+            confirmed = false;
+            start();
+          };
+          note.append(retry);
+        }
+      } else if (!puzzleId) {
+        draft.image = "";
+        draft.text = "";
+        try {
+          sessionStorage.removeItem("draft");
+        } catch {}
       }
-      launch({ rawProblem: text });
-    });
-
-    root.querySelector("#swapDailyBtn")?.addEventListener("click", () => {
-      onSwitchDaily(dailyData.nextIndex);
-    });
-
-    root.querySelector("#startDailyBtn")?.addEventListener("click", () => {
-      launch({ puzzleId: puzzle.id });
-    });
+    } catch (e) {
+      showToast(e.message, true);
+    } finally {
+      lock(false);
+    }
   }
-
-  draw();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    start();
+  };
+  text.onkeydown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") form.requestSubmit();
+  };
+  async function showDaily() {
+    $("#swap").disabled = true;
+    try {
+      const { puzzle: p, nextIndex } = await apiFetch("/api/session/daily-puzzle?index=" + index);
+      if (!active()) return;
+      $("#daily").innerHTML =
+        `<button class="explore" type="button"><span class="copy"><strong>${esc(p.title)}</strong><span>${esc(p.hook)}</span>
+        <span class="go"><b>试试看 ${icon("arrow")}</b><small>${icon("clock")}约 3 分钟</small></span></span>${scene(p.kind)}</button>`;
+      $(".explore").onclick = () => start(p.id);
+      $("#swap").onclick = () => {
+        index = nextIndex;
+        showDaily();
+      };
+    } catch {
+      if (active()) {
+        $("#daily").textContent = "题库加载失败，点击换一道重试。";
+        $("#swap").onclick = showDaily;
+      }
+    } finally {
+      if (active()) $("#swap").disabled = busy;
+    }
+  }
+  showDaily();
 }

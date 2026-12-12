@@ -402,7 +402,8 @@ export class D1Store {
     }));
   }
 
-  async v2Rounds() {
+  async v2Rounds(playerId) {
+    if (playerId) return (await this._all("SELECT payload FROM v2_rounds WHERE player_id = ? ORDER BY updated_at DESC LIMIT 60", playerId)).map(rowPayload).filter(Boolean);
     const rows = await this._all("SELECT payload FROM v2_rounds ORDER BY updated_at ASC");
     return rows.map(row => rowPayload(row)).filter(Boolean);
   }

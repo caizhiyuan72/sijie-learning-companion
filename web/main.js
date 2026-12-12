@@ -1,99 +1,53 @@
-import { apiFetch, getPlayerId } from "./api.js";
-import { renderHomeEntry } from "./features/home-entry.js";
-import { renderApprenticeCardFlow } from "./features/apprentice-card-flow.js";
-import { renderBlindSpotCard } from "./features/blind-spot-summary.js";
+import { apiFetch, post, escapeHtml as esc, showToast } from "./api.js";
+import { icon, buddy } from "./art.js";
+import { home } from "./features/home-entry.js";
+import { footprints } from "./features/blind-spot-summary.js";
+import { workspace } from "./features/apprentice-card-flow.js";
 
-const root = document.getElementById("appRoot");
-const blindSpotTrigger = document.getElementById("blindSpotTrigger");
-const blindSpotCount = document.getElementById("blindSpotCount");
-const apiStatusPill = document.getElementById("apiStatus");
-
-let dailyIndex = 0;
-let latestBlindSpotSummary = null;
-let modelStatus = null;
-let showingBlindSpot = false;
-
-function updateApiStatusPill(status) {
-  modelStatus = status || { configured: false, available: false };
-  if (!apiStatusPill) return;
-  const configured = Boolean(modelStatus.configured);
-  apiStatusPill.className = `status-pill ${configured ? "is-live" : "is-offline"}`;
-  const textEl = apiStatusPill.querySelector("span:last-child");
-  if (textEl) {
-    textEl.textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请填写密钥";
-  }
-}
-
-async function checkModelStatus() {
+const root = document.querySelector("main"),
+  steps = document.querySelector("#steps");
+const menu = document.querySelector("#menu");
+document.querySelector("#history").insertAdjacentHTML("afterbegin", icon("trail"));
+menu.querySelector("summary").insertAdjacentHTML("beforeend", icon("more"));
+document.addEventListener("click", (e) => {
+  if (!menu.contains(e.target) || e.target.closest("a")) menu.open = false;
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") menu.open = false;
+});
+apiFetch("/api/status")
+  .then((s) => (document.querySelector("#status").textContent = s.configured ? "AI 已配置" : "内置题库可用"))
+  .catch(() => {});
+let generation = 0;
+async function route() {
+  const here = ++generation;
+  const active = () => generation === here;
+  root.innerHTML = '<div class="loading">' + buddy("work") + "正在翻开笔记…</div>";
+  steps.innerHTML = "";
+  window.scrollTo(0, 0);
+  const [, key, id] = location.hash.split("/");
+  const begin = async (body) => {
+    const p = await post("start", body);
+    if (!active()) return;
+    if (p.status === "clarify") return p;
+    location.hash = "/learn/" + p.sessionId;
+  };
   try {
-    const res = await apiFetch("/api/status");
-    updateApiStatusPill(res);
-  } catch {
-    updateApiStatusPill({ configured: false, available: false });
-  }
-}
-
-function syncBlindSpotBadge(summary) {
-  if (!summary) return;
-  latestBlindSpotSummary = summary;
-  const n = Number(summary.totalSolved || 0);
-  if (blindSpotCount) blindSpotCount.textContent = String(n);
-  if (blindSpotTrigger) blindSpotTrigger.hidden = n <= 0;
-}
-
-function showHome() {
-  showingBlindSpot = false;
-  window.scrollTo({ top: 0, behavior: "instant" });
-  renderHomeEntry(root, {
-    dailyIndex,
-    modelStatus,
-    onStatusChange: updateApiStatusPill,
-    onStartPayload: payload => showCardFlow(payload),
-    onBlindSpotUpdate: syncBlindSpotBadge,
-    onSwitchDaily: nextIdx => {
-      dailyIndex = nextIdx;
-      showHome();
+    if (key === "learn") {
+      const p = await post("resume", { sessionId: id });
+      if (active()) workspace(root, steps, p, active);
+    } else {
+      const { records } = await post("history");
+      if (!active()) return;
+      if (key === "history") footprints(root, records, begin);
+      else home(root, records, begin, active);
     }
-  });
-}
-
-function showCardFlow(payload) {
-  showingBlindSpot = false;
-  window.scrollTo({ top: 0, behavior: "instant" });
-  renderApprenticeCardFlow(root, {
-    payload,
-    onBackHome: () => showHome(),
-    onNextPuzzle: () => {
-      dailyIndex = (dailyIndex + 1) % 3;
-      showHome();
-    },
-    onBlindSpotUpdate: syncBlindSpotBadge
-  });
-}
-
-document.getElementById("brandReset")?.addEventListener("click", e => {
-  e.preventDefault();
-  showHome();
-});
-
-blindSpotTrigger?.addEventListener("click", async () => {
-  if (showingBlindSpot) {
-    showHome();
-    return;
+  } catch (err) {
+    if (active()) {
+      root.innerHTML = `<div class="loading">${buddy("ask")}${esc(err.message)}<button>重试</button><a href="#/">返回首页</a></div>`;
+      root.querySelector("button").onclick = route;
+    }
   }
-  try {
-    const res = await apiFetch(`/api/session/blind-spots?playerId=${encodeURIComponent(getPlayerId())}`);
-    syncBlindSpotBadge(res.summary);
-  } catch {}
-  if (!latestBlindSpotSummary) return;
-  showingBlindSpot = true;
-  root.innerHTML = `<section class="sijie-workspace"><div id="blindSpotOverlay"></div></section>`;
-  renderBlindSpotCard(document.getElementById("blindSpotOverlay"), latestBlindSpotSummary, {
-    onClose: () => showHome()
-  });
-});
-
-(async () => {
-  await checkModelStatus();
-  showHome();
-})();
+}
+window.addEventListener("hashchange", route);
+route();

@@ -1,586 +1,245 @@
-import { apiFetch, escapeHtml, getPlayerId, showToast } from "../api.js";
-import { mountSandboxHost } from "../sandboxes/sandbox-host.js";
-import { renderBlindSpotCard } from "./blind-spot-summary.js";
+import { post, showToast, escapeHtml as e } from "../api.js";
+import { buddy, icon } from "../art.js";
+import { experiment } from "../sandboxes/sandbox-host.js";
 
-const STAGE_META = Object.freeze([
-  { id: 0, label: "审题直觉" },
-  { id: 1, label: "教我做题" },
-  { id: 2, label: "给小阶找茬" },
-  { id: 3, label: "变式验收" }
-]);
-
-/**
- * ApprenticeCardFlow — Original Sijie Screen-by-Screen 4-Stage Stepper Flow:
- *   Stage 1: 审题直觉 (15s no-penalty bet + optional monochrome SVG sandbox)
- *   Stage 2: 教我做题 (step-by-step interactive guided solving + stuck-point AI tutor)
- *   Stage 3: 给小阶找茬 (3-step XiaoJie draft bug hunt + full solution confirmation)
- *   Stage 4: 变式验收 (XiaoJie variant test & patch loop + optional condition mutation)
- *
- * Each stage occupies ONE clean .stage-card screen; finishing a stage switches
- * cleanly to the next screen, matching original Sijie's focused step rhythm.
- */
-export function renderApprenticeCardFlow(root, { payload, onBackHome, onNextPuzzle, onBlindSpotUpdate }) {
-  const guidedSteps = payload.guidedTeachSteps || [];
-  const stuckHints = payload.stuckPointHints || [];
-
-  const st = {
-    currentStage: 0, // 0..3
-    maxReachedStage: 0,
-    // Stage 1
-    betPicked: null,
-    // Stage 2 ("教我做题")
-    activeGuideIndex: 0,
-    completedGuideSteps: new Set(),
-    guideFeedback: {}, // stepIndex -> { ok, text }
-    selectedStuckId: null,
-    tutorReply: null,
-    tutorLoading: false,
-    // Stage 3 ("给小阶找茬")
-    selectedStep: null,
-    selectedChipId: null,
-    bugFeedback: "",
-    bugCaught: false,
-    bugAttempts: 0,
-    // Stage 4 ("变式验收与改题")
-    selectedRules: new Set(),
-    teachResult: null,
-    mutateOpen: false,
-    mutateValue: String(payload.mutationSuggestion?.defaultValue ?? ""),
-    mutateResult: null,
-    blindSpotSummary: null
-  };
-
-  function goToStage(nextIdx) {
-    st.currentStage = Math.max(0, Math.min(3, nextIdx));
-    st.maxReachedStage = Math.max(st.maxReachedStage, st.currentStage);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    render();
-  }
-
-  function render() {
-    root.innerHTML = `
-      <section class="sijie-shell" aria-label="学习实验台">
-        <aside class="sijie-sidebar" aria-label="当前题目与要素">
-          <div class="eyebrow">当前题目 · ${payload.aiPowered ? "DeepSeek 实时编排" : "确定性引擎"}</div>
-          <div class="task-meta">${escapeHtml(payload.routeLabel || "初中数学")}</div>
-          <h2 style="font-size:22px;margin-top:4px;">${escapeHtml(payload.title)}</h2>
-          <p class="task-copy" style="font-size:15.5px;margin:12px 0 16px;">${escapeHtml(payload.rawProblem)}</p>
-
-          <div class="fact-stack" aria-label="剥皮要素卡">
-            ${(payload.strippedElements || []).map(el => `
-              <div class="fact-box">
-                <span>${escapeHtml(el.label)}</span>
-                <p>${escapeHtml(el.value)}</p>
-              </div>
-            `).join("")}
-          </div>
-
-          <div class="goal-box">
-            <span>关联思维提醒</span>
-            <p>${escapeHtml(payload.matchedMisconceptionId)} · ${escapeHtml(payload.matchedMisconceptionName)}</p>
-          </div>
-
-          ${payload.confidenceWarning ? `
-            <div class="thinking-boundary" style="margin-top:16px;">
-              <strong>审校提示</strong>
-              <p>${escapeHtml(payload.confidenceWarning)}</p>
-            </div>
-          ` : ""}
-        </aside>
-
-        <section class="sijie-workspace">
-          <div class="workspace-head">
-            <div>
-              <h2 style="font-size:24px;margin:0;">${escapeHtml(STAGE_META[st.currentStage].label)}</h2>
-            </div>
-            <button type="button" class="ghost small-button" id="backHomeBtn">换一题 / 回到首页</button>
-          </div>
-
-          <ol class="stepper stepper-4" aria-label="学习进度">
-            ${STAGE_META.map((m, idx) => {
-              const cls = idx === st.currentStage ? "is-current" : idx < st.currentStage || idx <= st.maxReachedStage && idx < st.currentStage ? "is-done" : idx <= st.maxReachedStage ? "is-done" : "";
-              return `<li class="${cls}" data-jump-stage="${idx}" style="${idx <= st.maxReachedStage ? "cursor:pointer;" : ""}"><span>${idx + 1}</span><b>${escapeHtml(m.label)}</b></li>`;
-            }).join("")}
-          </ol>
-
-          <div id="activeStageContainer"></div>
-          <div id="flowBlindSpotSlot"></div>
-        </section>
-      </section>
-    `;
-
-    root.querySelector("#backHomeBtn").addEventListener("click", () => onBackHome());
-
-    // Allow clicking any already-reached stage in stepper to review
-    root.querySelectorAll("[data-jump-stage]").forEach(li => {
-      li.addEventListener("click", () => {
-        const target = Number(li.dataset.jumpStage);
-        if (target <= st.maxReachedStage && target !== st.currentStage) {
-          goToStage(target);
-        }
-      });
-    });
-
-    const stageHost = root.querySelector("#activeStageContainer");
-    if (st.currentStage === 0) renderStage1(stageHost);
-    else if (st.currentStage === 1) renderStage2TeachMe(stageHost);
-    else if (st.currentStage === 2) renderStage3BugHunt(stageHost);
-    else renderStage4VerifyAndMutate(stageHost);
-
-    if (st.blindSpotSummary?.readyForReview) {
-      renderBlindSpotCard(root.querySelector("#flowBlindSpotSlot"), st.blindSpotSummary);
-    }
-  }
-
-  /* ==================== Stage 1: 审题直觉与微沙盒 ==================== */
-  function renderStage1(host) {
-    const betDone = st.betPicked !== null;
-    host.innerHTML = `
-      <article class="stage-card">
-        <div class="stage-number">阶段一 · 审题与直觉押注</div>
-        <div class="apprentice-note">
-          <strong>同桌学徒 · 小阶</strong>
-          ${escapeHtml(payload.prefaceContract)}
-        </div>
-
-        <h3 style="font-size:18px;margin:0 0 4px;">${escapeHtml(payload.intuitionBet.question)}</h3>
-        <p style="margin:0;font-size:13.5px;color:var(--muted);">${escapeHtml(payload.intuitionBet.reassuranceNote)}</p>
-
-        <div class="bet-options">
-          ${payload.intuitionBet.options.map((opt, idx) => `
-            <button type="button" class="bet-option-btn ${st.betPicked === idx ? "is-picked" : ""}" data-bet-idx="${idx}">
-              ${escapeHtml(opt)}
-            </button>
-          `).join("")}
-        </div>
-
-        <div id="stage1SandboxSlot" hidden></div>
-
-        <div class="form-actions">
-          <span class="helper">${betDone ? "已记录你的直觉，接下来一步步拆解这道题。" : "先凭直觉点选一个选项（猜错不扣分）。"}</span>
-          <button type="button" class="primary" id="toStage2Btn" ${betDone ? "" : "disabled"}>进入下一阶段：教我做题</button>
-        </div>
-      </article>
-    `;
-
-    if (betDone && payload.sandbox?.type && payload.sandbox.type !== "none") {
-      mountSandboxHost(host.querySelector("#stage1SandboxSlot"), payload.sandbox);
-    }
-
-    host.querySelectorAll("[data-bet-idx]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        st.betPicked = Number(btn.dataset.betIdx);
-        renderStage1(host);
-      });
-    });
-
-    host.querySelector("#toStage2Btn")?.addEventListener("click", () => goToStage(1));
-  }
-
-  /* ==================== Stage 2: 教我做题（分步拆解 + 点选卡点求助） ==================== */
-  function renderStage2TeachMe(host) {
-    const allGuidedDone = guidedSteps.length > 0 && st.completedGuideSteps.size >= guidedSteps.length;
-
-    host.innerHTML = `
-      <article class="stage-card">
-        <div class="stage-number">阶段二 · 教我做题</div>
-        <h3 style="font-size:19px;margin:0 0 6px;">跟着关键步骤，一起把这道题完整解出来</h3>
-        <p class="stage-intro" style="margin:4px 0 18px;font-size:14px;">每一步点选你认同的思路即可推进；哪一步卡住了，可以直接在下方点选卡点向 AI 求助。</p>
-
-        <div id="guidedStepsList">
-          ${guidedSteps.map((step, idx) => {
-            const done = st.completedGuideSteps.has(idx);
-            const unlocked = idx <= st.activeGuideIndex || done;
-            if (!unlocked) return "";
-            const fb = st.guideFeedback[idx];
-            return `
-              <div class="guided-step-card ${done ? "is-done" : ""}">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                  <strong style="font-size:14.5px;color:var(--ink);">${escapeHtml(step.title)}</strong>
-                  <span style="font-size:12.5px;color:${done ? "var(--success)" : "var(--muted)"};font-weight:700;">${done ? "已理清" : "当前步骤"}</span>
-                </div>
-                <p style="margin:0 0 10px;font-size:14px;color:var(--text);">${escapeHtml(step.prompt)}</p>
-
-                ${!done ? `
-                  <div class="option-chips">
-                    ${step.options.map(opt => `
-                      <button type="button" class="option-chip-btn" data-guide-step="${idx}" data-guide-opt="${escapeHtml(opt.id)}">
-                        ${escapeHtml(opt.label)}
-                      </button>
-                    `).join("")}
-                  </div>
-                ` : `
-                  <div class="guided-takeaway">${escapeHtml(step.takeaway || fb?.text || "")}</div>
-                `}
-
-                ${fb && !done ? `
-                  <div class="evaluation-box is-retry" style="margin:10px 0 0;">
-                    <p style="margin:0;color:var(--ink);font-size:13.8px;">${escapeHtml(fb.text)}</p>
-                  </div>
-                ` : ""}
-              </div>
-            `;
-          }).join("")}
-        </div>
-
-        ${allGuidedDone ? `
-          <div class="evaluation-box" style="margin:14px 0;">
-            <strong style="display:block;font-size:14px;color:var(--primary-dark);margin-bottom:6px;">本题已完整解出${payload.finalAnswer ? `：${escapeHtml(payload.finalAnswer)}` : ""}</strong>
-            <ol style="margin:6px 0 0;padding-left:20px;font-size:14px;color:var(--ink);">
-              ${payload.fullSolutionSteps.map(s => `<li style="margin-bottom:4px;">${escapeHtml(s)}</li>`).join("")}
-            </ol>
-          </div>
-        ` : ""}
-
-        <!-- Stuck-point interactive tutor (reuses Sijie point-selection help philosophy) -->
-        <div class="tutor-help-box">
-          <div style="font-size:14px;font-weight:800;color:var(--ink);margin-bottom:8px;">这一步有疑问？点选你的卡点，让思阶讲清楚：</div>
-          <div class="option-chips">
-            ${stuckHints.map(h => `
-              <button type="button" class="option-chip-btn ${st.selectedStuckId === h.id ? "is-selected" : ""}" data-stuck-id="${escapeHtml(h.id)}">
-                ${escapeHtml(h.label)}
-              </button>
-            `).join("")}
-          </div>
-
-          <div class="sijie-mutate-row">
-            <input id="customQuestionInput" type="text" maxlength="100" placeholder="也可以直接写一句你卡住的地方（选填）">
-            <button type="button" class="secondary" id="askTutorBtn" ${st.tutorLoading ? "disabled" : ""}>
-              ${st.tutorLoading ? "正在整理讲解…" : "帮我讲这一步"}
-            </button>
-          </div>
-
-          ${st.tutorReply ? `
-            <div class="apprentice-note" style="margin:12px 0 0;">
-              <strong>思阶分步讲解（${st.tutorReply.source === "deepseek" ? "DeepSeek" : "本题提示"}）</strong>
-              <div>${escapeHtml(st.tutorReply.hint)}</div>
-              ${st.tutorReply.nextCheck ? `<div style="margin-top:4px;font-size:13px;color:var(--muted);">${escapeHtml(st.tutorReply.nextCheck)}</div>` : ""}
-            </div>
-          ` : ""}
-        </div>
-
-        <div class="form-actions" style="justify-content:space-between;">
-          <button type="button" class="ghost" id="backToStage1Btn">返回上一步</button>
-          <button type="button" class="primary" id="toStage3Btn">
-            ${allGuidedDone ? "我学会了，进入下一阶段：给小阶找茬" : "思路明白了，直接进入：给小阶找茬"}
-          </button>
-        </div>
-      </article>
-    `;
-
-    host.querySelectorAll("[data-guide-opt]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.dataset.guideStep);
-        const optId = btn.dataset.guideOpt;
-        const step = guidedSteps[idx];
-        const opt = step?.options.find(o => o.id === optId);
-        if (!opt) return;
-        if (opt.isCorrect) {
-          st.completedGuideSteps.add(idx);
-          st.guideFeedback[idx] = { ok: true, text: opt.explanation };
-          if (idx + 1 > st.activeGuideIndex && idx + 1 < guidedSteps.length) {
-            st.activeGuideIndex = idx + 1;
-          }
-        } else {
-          st.guideFeedback[idx] = { ok: false, text: opt.explanation || "再核对一下题目中的数量关系，换另一个思路试试。" };
-        }
-        renderStage2TeachMe(host);
-      });
-    });
-
-    host.querySelectorAll("[data-stuck-id]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        st.selectedStuckId = btn.dataset.stuckId;
-        renderStage2TeachMe(host);
-      });
-    });
-
-    host.querySelector("#askTutorBtn")?.addEventListener("click", async () => {
-      const customQ = host.querySelector("#customQuestionInput")?.value.trim() || "";
-      if (!st.selectedStuckId && !customQ) {
-        return showToast("请先点选上方一个卡点，或写一句你的疑问。", true);
-      }
-      st.tutorLoading = true;
-      renderStage2TeachMe(host);
+const names = ["直觉", "理解", "找茬", "变式"];
+const next = (label, action) =>
+  `<div class="next"><button class="primary" data-action="${action}">${label} ${icon("arrow")}</button></div>`;
+const choices = (options, action, selected = []) =>
+  `<div class="choices">${options.map(({ id, label }, i) => `<button data-action="${action}" data-id="${id}" aria-pressed="${selected.includes(id)}"><b>${selected.includes(id) ? icon("check") : String.fromCharCode(65 + i)}</b>${e(label)}</button>`).join("")}</div>`;
+const compare = (a, b) =>
+  b.includes("$")
+    ? e(b)
+    : b
+        .split(/(-?\d+(?:\.\d+)?)/)
+        .map((part, i) =>
+          i % 2 && !a.split(/(-?\d+(?:\.\d+)?)/).includes(part) ? "<mark>" + e(part) + "</mark>" : e(part),
+        )
+        .join("");
+function formulas(root) {
+  if (!window.katex) return;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walk.nextNode())
+    if (!walk.currentNode.parentElement.closest("svg,textarea,script,.katex")) nodes.push(walk.currentNode);
+  for (const n of nodes) {
+    const s = n.textContent;
+    const regex = /\$([^$\n]+)\$|(?:[−-]?\d+|[xkySmΔ(])[xkymSΔ\d ()+×²÷=≥≤<>≠±√%/−.-]*[xkymSΔ\d²)%]/g;
+    const frag = document.createDocumentFragment();
+    let pos = 0;
+    for (const m of s.matchAll(regex)) {
+      if (!m[1] && !/[xkymSΔ=+×≥≤<>÷≠±√/−²]/.test(m[0])) continue;
+      let expr = (m[1] || m[0])
+        .replaceAll("²", "^2")
+        .replaceAll("−", "-")
+        .replaceAll("×", "\\times ")
+        .replaceAll("÷", "\\div ")
+        .replaceAll("√Δ", "\\sqrt{\\Delta}")
+        .replaceAll("Δ", "\\Delta ")
+        .replace(/√(\d+)/g, "\\sqrt{$1}")
+        .replace(/(?<!\\)%/g, "\\%");
+      if (!m[1]) expr = expr.replace(/(\d+)\/(\d+)/g, "\\frac{$1}{$2}");
+      const el = document.createElement("span");
       try {
-        st.tutorReply = await apiFetch("/api/session/guide-hint", {
-          method: "POST",
-          body: {
-            sessionId: payload.sessionId,
-            stuckPointId: st.selectedStuckId || "",
-            question: customQ,
-            stepIndex: st.activeGuideIndex + 1
-          }
+        window.katex.render(expr, el, {
+          trust: false,
+          throwOnError: true,
+          maxExpand: 150,
+          maxSize: 6,
+          output: "html",
         });
-      } catch (err) {
-        showToast(err.message, true);
-      } finally {
-        st.tutorLoading = false;
-        renderStage2TeachMe(host);
-      }
-    });
-
-    host.querySelector("#backToStage1Btn")?.addEventListener("click", () => goToStage(0));
-    host.querySelector("#toStage3Btn")?.addEventListener("click", () => goToStage(2));
-  }
-
-  /* ==================== Stage 3: 给小阶找茬（独立界面） ==================== */
-  function renderStage3BugHunt(host) {
-    host.innerHTML = `
-      <article class="stage-card">
-        <div class="stage-number">阶段三 · 给小阶找茬</div>
-        <h3 style="font-size:19px;margin:0 0 6px;">现在轮到你当裁判：点出小阶草稿中翻车的一步</h3>
-        <p class="stage-intro" style="margin:4px 0 16px;font-size:14px;">同桌学徒小阶刚做完这道题，草稿里藏了 1 个高频暗雷。点选可疑步骤并挑出理由指证它。</p>
-
-        <div class="draft-list">
-          ${payload.buggyDraft.map(step => {
-            const isSel = st.selectedStep === step.stepIndex;
-            const isRevealedBug = st.bugCaught && step.isBuggyStep;
-            return `
-              <button type="button" class="draft-row-btn ${isRevealedBug ? "is-caught" : isSel ? "is-selected" : ""}" data-draft-step="${step.stepIndex}">
-                <span class="draft-step-no">${step.stepIndex}</span>
-                <span>${escapeHtml(step.content)}${isRevealedBug ? "（漏洞位置）" : ""}</span>
-              </button>
-            `;
-          }).join("")}
-        </div>
-
-        ${st.selectedStep !== null && !st.bugCaught ? `
-          <div style="margin-top:12px;">
-            <div style="font-size:13.5px;font-weight:700;color:var(--muted);margin-bottom:6px;">
-              已选中第 ${st.selectedStep} 步，请选择最核心的理由：
-            </div>
-            <div class="option-chips">
-              ${payload.bugReasonOptions.map(opt => `
-                <button type="button" class="option-chip-btn ${st.selectedChipId === opt.id ? "is-selected" : ""}" data-reason-chip="${escapeHtml(opt.id)}">
-                  ${escapeHtml(opt.label)}
-                </button>
-              `).join("")}
-            </div>
-          </div>
-        ` : ""}
-
-        ${st.bugFeedback ? `
-          <div class="evaluation-box ${st.bugCaught ? "" : "is-retry"}" style="margin:14px 0;">
-            <p style="margin:0;color:var(--ink);font-size:14px;">${escapeHtml(st.bugFeedback)}</p>
-          </div>
-        ` : ""}
-
-        ${st.bugCaught ? `
-          <details class="sijie-details" open>
-            <summary>核对本题规范解答${payload.finalAnswer ? `（${escapeHtml(payload.finalAnswer)}）` : ""}</summary>
-            <ol>
-              ${payload.fullSolutionSteps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}
-            </ol>
-          </details>
-        ` : ""}
-
-        <div class="form-actions" style="justify-content:space-between;">
-          <button type="button" class="ghost" id="backToStage2Btn">返回上一步</button>
-          <button type="button" class="primary" id="toStage4Btn">
-            ${st.bugCaught ? "进入下一阶段：小阶变式验收" : "跳过找茬，进入变式验收"}
-          </button>
-        </div>
-      </article>
-    `;
-
-    host.querySelectorAll("[data-draft-step]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        if (st.bugCaught) return;
-        st.selectedStep = Number(btn.dataset.draftStep);
-        st.selectedChipId = null;
-        st.bugFeedback = "";
-        renderStage3BugHunt(host);
-      });
-    });
-
-    host.querySelectorAll("[data-reason-chip]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        if (st.bugCaught) return;
-        const chipId = btn.dataset.reasonChip;
-        const opt = payload.bugReasonOptions.find(o => o.id === chipId);
-        const stepObj = payload.buggyDraft.find(s => s.stepIndex === st.selectedStep);
-        st.selectedChipId = chipId;
-        st.bugAttempts += 1;
-
-        if (stepObj?.isBuggyStep && opt?.isCorrectReason) {
-          st.bugCaught = true;
-          st.bugFeedback = `小阶认错：“${opt.feedback}”`;
-        } else if (!stepObj?.isBuggyStep) {
-          st.bugFeedback = `第 ${st.selectedStep} 步推导成立，再检查一下另外两步。`;
-        } else {
-          st.bugFeedback = opt?.feedback || "已经找到出错行，再挑选最切中要害的原因。";
-        }
-        renderStage3BugHunt(host);
-      });
-    });
-
-    host.querySelector("#backToStage2Btn")?.addEventListener("click", () => goToStage(1));
-    host.querySelector("#toStage4Btn")?.addEventListener("click", () => goToStage(3));
-  }
-
-  /* ==================== Stage 4: 变式验收与改条件出题（独立界面） ==================== */
-  function renderStage4VerifyAndMutate(host) {
-    const test = payload.apprenticeMiniTest;
-    const passed = st.teachResult?.status === "PASSED";
-    const crashed = st.teachResult?.status === "CRASHED";
-    const ms = payload.mutationSuggestion || {};
-
-    host.innerHTML = `
-      <article class="stage-card">
-        <div class="stage-number">阶段四 · 变式验收与巩固</div>
-        <h3 style="font-size:19px;margin:0 0 6px;">把避坑锦囊教给小阶，看它做变式题会不会翻车</h3>
-
-        <div class="draft-note" style="margin:12px 0 14px;">
-          ${escapeHtml(test.variantProblem)}
-        </div>
-
-        <div style="font-size:13.5px;color:var(--muted);margin-bottom:6px;">点选要叮嘱给小阶的避坑锦囊（可多选）：</div>
-        <div class="option-chips">
-          ${(test.ruleChips || []).map(chip => `
-            <button type="button" class="option-chip-btn ${st.selectedRules.has(chip.id) ? "is-selected" : ""}" data-rule-chip="${escapeHtml(chip.id)}">
-              ${st.selectedRules.has(chip.id) ? "已选 · " : ""}${escapeHtml(chip.label)}
-            </button>
-          `).join("")}
-        </div>
-
-        <div style="margin:10px 0 12px;">
-          <input id="shortTipInput" type="text" maxlength="90" placeholder="可选：补充一句简短叮嘱">
-        </div>
-
-        <button type="button" class="secondary" id="runTeachVerifyBtn">
-          ${crashed ? "打补丁并重新验收" : "让小阶做这道变式题"}
-        </button>
-
-        ${st.teachResult ? `
-          <div class="apprentice-note ${passed ? "is-passed" : "is-crashed"}" style="margin:14px 0 0;">
-            <strong>${passed ? "小阶实战验收通过" : "小阶上场踩坑求助"}</strong>
-            <div>${escapeHtml(st.teachResult.demo)}</div>
-            <div style="margin-top:4px;font-size:13px;color:var(--muted);">${escapeHtml(st.teachResult.reply)}</div>
-          </div>
-        ` : ""}
-
-        <!-- Optional condition mutation -->
-        <div class="sijie-section">
-          <div class="sijie-section-head">
-            <h4 class="sijie-section-title">进阶拓展：改个条件，再考它一次（可选）</h4>
-            <button type="button" class="ghost small-button" id="toggleMutateBtn">${st.mutateOpen ? "收起" : "展开改题"}</button>
-          </div>
-          ${st.mutateOpen ? `
-            <p style="margin:0;font-size:13.5px;color:var(--muted);">${escapeHtml(ms.prompt || "尝试修改题目中的一个参数或边界条件。")}</p>
-            <div class="sijie-mutate-row">
-              <input id="mutateInput" type="text" value="${escapeHtml(st.mutateValue)}" placeholder="${escapeHtml(ms.editableParamLabel || "输入修改后的条件或数值")}">
-              <button type="button" class="secondary" id="runMutateBtn">提交验算</button>
-            </div>
-            ${st.mutateResult ? `
-              <div class="evaluation-box" style="margin:12px 0 0;">
-                <strong style="display:block;font-size:13.5px;color:var(--primary-dark);margin-bottom:4px;">
-                  验算状态：${escapeHtml(st.mutateResult.status)}${st.mutateResult.shareCard?.code ? ` · 编号 ${escapeHtml(st.mutateResult.shareCard.code)}` : ""}
-                </strong>
-                <p style="margin:0;color:var(--ink);font-size:14px;">${escapeHtml(st.mutateResult.refereeComment)}</p>
-                <div style="margin-top:8px;">
-                  <button type="button" class="ghost small-button" id="copyMutateCardBtn">复制挑战题目</button>
-                </div>
-              </div>
-            ` : ""}
-          ` : ""}
-        </div>
-
-        <div class="form-actions" style="justify-content:space-between;">
-          <button type="button" class="ghost" id="backToStage3Btn">返回上一步</button>
-          <button type="button" class="primary" id="finishPuzzleBtn">完成本题，下一题</button>
-        </div>
-      </article>
-    `;
-
-    host.querySelectorAll("[data-rule-chip]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        const id = btn.dataset.ruleChip;
-        if (st.selectedRules.has(id)) st.selectedRules.delete(id);
-        else st.selectedRules.add(id);
-        renderStage4VerifyAndMutate(host);
-      });
-    });
-
-    host.querySelector("#runTeachVerifyBtn")?.addEventListener("click", async () => {
-      const userShortTip = host.querySelector("#shortTipInput")?.value || "";
-      if (!st.selectedRules.size && !userShortTip.trim()) {
-        return showToast("请先点选至少一条避坑锦囊。", true);
-      }
-      const btn = host.querySelector("#runTeachVerifyBtn");
-      btn.disabled = true;
-      btn.textContent = "小阶作答中…";
-      try {
-        const res = await apiFetch("/api/session/teach-verify", {
-          method: "POST",
-          body: {
-            sessionId: payload.sessionId,
-            playerId: getPlayerId(),
-            selectedRuleIds: [...st.selectedRules],
-            userShortTip,
-            bugCaught: st.bugCaught,
-            bugFirstTry: st.bugCaught && st.bugAttempts === 1
-          }
-        });
-        st.teachResult = res;
-        if (res.blindSpotSummary) {
-          st.blindSpotSummary = res.blindSpotSummary;
-          onBlindSpotUpdate?.(res.blindSpotSummary);
-          if (res.blindSpotSummary.readyForReview) {
-            renderBlindSpotCard(root.querySelector("#flowBlindSpotSlot"), res.blindSpotSummary);
-          }
-        }
-        renderStage4VerifyAndMutate(host);
-      } catch (err) {
-        showToast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = "让小阶做这道变式题";
-      }
-    });
-
-    host.querySelector("#toggleMutateBtn")?.addEventListener("click", () => {
-      st.mutateOpen = !st.mutateOpen;
-      renderStage4VerifyAndMutate(host);
-    });
-
-    host.querySelector("#runMutateBtn")?.addEventListener("click", async () => {
-      const val = host.querySelector("#mutateInput")?.value.trim() || "";
-      if (!val) return showToast("请先输入要修改的条件或数值。", true);
-      st.mutateValue = val;
-      const modifiedParams = {};
-      if (ms.editableParamKey && /^-?\d+(?:\.\d+)?$/.test(val)) {
-        modifiedParams[ms.editableParamKey] = Number(val);
-      }
-      const btn = host.querySelector("#runMutateBtn");
-      btn.disabled = true;
-      btn.textContent = "验算中…";
-      try {
-        st.mutateResult = await apiFetch("/api/session/mutate", {
-          method: "POST",
-          body: { sessionId: payload.sessionId, modifiedCondition: val, modifiedParams }
-        });
-        renderStage4VerifyAndMutate(host);
-      } catch (err) {
-        showToast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = "提交验算";
-      }
-    });
-
-    host.querySelector("#copyMutateCardBtn")?.addEventListener("click", async () => {
-      const card = st.mutateResult?.shareCard;
-      const text = `思阶挑战（${card?.code || ""}）\n原题：${payload.title}\n改动条件：${card?.modifiedCondition}\n验算结论：${card?.status}`;
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast("已复制挑战文案。");
+        el.setAttribute("aria-label", m[0]);
       } catch {
-        showToast("请手动选中上方文字复制。");
+        continue;
       }
-    });
-
-    host.querySelector("#backToStage3Btn")?.addEventListener("click", () => goToStage(2));
-    host.querySelector("#finishPuzzleBtn")?.addEventListener("click", () => onNextPuzzle());
+      frag.append(s.slice(pos, m.index), el);
+      pos = m.index + m[0].length;
+    }
+    if (pos) {
+      frag.append(s.slice(pos));
+      n.replaceWith(frag);
+    }
   }
+}
+function guide(p) {
+  const s = p.guide;
+  return `${p.notes.map((n) => `<details class="done"><summary>${icon("check")} ${e(n.result)}</summary>${e(n.ask)}<p>${e(n.why)}</p></details>`).join("")}
+    <div class="label">第 ${s.number} / ${s.count} 步</div>
+    ${s.decision ? `<p class="math"><small>${e(s.original)}</small><br>${s.demo ? "小阶示范" : "你的选择"} · ${e(s.decision)}</p>` : ""}
+    <h2>${e(s.ask)}</h2>
+    ${s.hint ? `<aside class="note">${e(s.hint)}${s.small && s.small !== s.hint ? "<p>" + e(s.small) + "</p>" : ""}</aside>` : ""}
+    ${choices(s.choices, "guide")}
+    <div class="help">${s.help < 3 ? `<button data-action="hint">${icon("spark")}${["给我一点提示", "拆成小问题", "示范这一步"][s.help]}</button>` : ""}
+    <details><summary>我想问小阶</summary><form><input placeholder="这一步哪里没想通？" aria-label="问小阶" required maxlength="150"><button>发送</button></form></details></div>`;
+}
+function draft(p) {
+  return `<h2>${p.repair ? "一起看看修正后的草稿" : "哪一行需要改一改？"}</h2>
+    <div class="sheet">${p.draft.map((d, i) => `<button data-action="line" data-id="${i}" class="${i === p.selected ? "circled" : ""}" ${p.repairs ? "disabled" : ""}><b>0${i + 1}</b><span><small>${e(d.ask)}</small>${p.repair && i === p.selected ? `<del>${e(d.text)}</del> <ins>${e(p.repair)}</ins>` : e(d.text)}</span></button>`).join("")}</div>
+    ${p.repair ? '<p class="note">这一步改好了。现在把这个想法用到新题里吧。</p>' : p.repairs ? "怎么改这一行？" + choices(p.repairs, "repair") : p.reasons ? "用哪条依据可以纠正我？" + choices(p.reasons, "reason") : ""}
+    <details class="solution"><summary>核对完整解答</summary>${p.notes.map((n) => `<p>${e(n.result)} · ${e(n.why)}</p>`).join("")}<p>${e(p.solution.details)}</p><strong>${e(p.solution.answer)}</strong></details>
+    ${next(p.repair ? "试一道变式" : "跳过找茬，去做变式", "next")}`;
+}
+function variant(p, rules) {
+  const v = p.variant,
+    c = p.change;
+  return `<h2>${p.finished ? "这一题，我们想明白了" : "换个条件，你会怎么选？"}</h2>
+   <p class="newproblem">${compare(p.rawProblem, v.text)}</p>
+   ${!v.picked ? choices(v.choices, "predict") : `<p class="math">${icon("check")} ${e(v.choices.find((o) => o.id === v.picked).label)}</p>`}
+   ${v.picked && !p.finished ? "选出所有能帮小阶做对的提醒" + choices(p.rules, "rule", rules) + next("让小阶试一试", "verify") : ""}
+   ${
+     p.finished
+       ? `<p>${e(p.demo)}</p><div class="note"><strong>${e(p.outcome)}</strong><p>${e(p.rule)}</p><small>最初的猜想 · ${e(p.bet[p.choice + 1] || "还不确定")}</small></div>
+    ${
+      c
+        ? `<details class="mutation" ${p.mutation ? "open" : ""}><summary>改一个条件，再试试</summary>
+      <form><label>${e(c.label)} <input aria-label="修改参数" type="number" min="${c.min}" max="${c.max}" value="${p.mutation?.value ?? c.next}" required></label><button>验算</button></form>
+      ${p.mutation ? `<p>${e(p.mutation.details)}</p><strong>${e(p.mutation.answer)}</strong><div id="changed"></div>` : ""}
+    </details>`
+        : ""
+    }
+    <div class="row finish"><a href="#/">换个问题</a>${p.verified ? next("再练一道", "practice") : '<a href="#/history">查看足迹</a>'}</div>`
+       : ""
+   }`;
+}
 
+export function workspace(root, steps, initial, active) {
+  let p = initial,
+    page =
+      p.stage === 1 &&
+      !p.guide.hint &&
+      !p.guide.decision &&
+      !p.notes.length &&
+      !sessionStorage.getItem("guided:" + p.sessionId)
+        ? 0
+        : p.stage;
+  const rulesKey = "rules:" + p.sessionId;
+  let rules = (sessionStorage.getItem(rulesKey) || "").split(",").filter(Boolean),
+    busy = false;
+  const queryKey = "question:" + p.sessionId;
+  const q = (s) => root.querySelector(s);
+  const chosen = () => p.bet[p.choice + 1] || "还不确定，先试试看";
+  async function send(action, extra = {}) {
+    if (busy) return;
+    busy = true;
+    root.setAttribute("aria-busy", "true");
+    try {
+      if (extra.question) q("form button").textContent = "思考中…";
+      if (action === "practice") {
+        const n = await post("start", { practiceId: p.sessionId });
+        if (active()) location.hash = "/learn/" + n.sessionId;
+        return;
+      }
+      const res = await post("step", { sessionId: p.sessionId, version: p.version, action, ...extra });
+      if (!active()) return;
+      const old = page;
+      if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
+      p = res;
+      if (action !== "bet") page = p.stage;
+      if ((!p.feedback && action === "guide") || extra.question) sessionStorage.removeItem(queryKey);
+      render(old !== page);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      busy = false;
+      root.removeAttribute("aria-busy");
+      if (active() && q(".help form button")) q(".help form button").textContent = "发送";
+    }
+  }
+  function render(scroll = false) {
+    const collapsed = page > 0 && matchMedia("(max-width:800px)").matches;
+    const mode = p.finished
+      ? "happy"
+      : p.feedback
+        ? "ask"
+        : p.repair && page === 2
+          ? "aha"
+          : ["think", "work", "ask", "find"][page];
+    const intro =
+      page === 0
+        ? `<h2>${e(p.bet[0])}</h2><p>凭直觉猜一次，不用急着算。</p>
+      ${choices(
+        [...p.bet.slice(1), "还不确定，先试试看"].map((label, i) => ({ id: String(i), label })),
+        "bet",
+        [String(p.choice)],
+      )}
+      ${p.choice !== undefined ? next("开始分步思考", "continue") : ""}`
+        : "";
+    steps.innerHTML = names
+      .map(
+        (n, i) =>
+          `<button aria-current="${page === i ? "step" : "false"}" data-page="${i}" ${i > p.stage ? "disabled" : ""}><b>${i + 1}</b>${n}</button>`,
+      )
+      .join("");
+    steps.onclick = (ev) => {
+      if (!active() || busy) return;
+      const btn = ev.target.closest("button");
+      if (!btn || btn.disabled) return;
+      page = +btn.dataset.page;
+      render(true);
+    };
+    root.innerHTML = `<div class="workbench">
+     <div class="paper"><details class="problem" ${collapsed ? "" : "open"}><summary>${icon("book")} ${e(p.topic)}</summary><p>${e(p.rawProblem)}</p></details>
+       <small>${p.verified ? "已独立验算" : "AI 参考讲解 · 未独立验算，不计入掌握记录"}</small>
+       ${p.choice !== undefined && page > 0 ? `<p class="guess">我的猜想 · ${e(chosen())}</p>` : ""}
+       ${p.experiment ? `<details class="lab" ${collapsed ? "" : "open"}><summary>${icon("spark")}动手试试</summary><div id="graph"></div></details>` : ""}
+     </div>
+     <article><div class="companion">${buddy(mode)}<div><small>小阶</small><h3>${["先猜一猜", "一起想一想", "小阶的草稿纸", "变式实验"][page]}</h3></div></div>
+       ${p.feedback && page === p.stage ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
+       ${page === 0 ? intro : page === 1 ? (p.stage === 1 ? guide(p) : p.notes.map((n) => `<div class="math">${e(n.result)}</div>${e(n.why)}`).join("") + next("查看草稿", "continue")) : page === 2 ? draft(p) : variant(p, rules)}
+     </article></div>`;
+    formulas(root);
+    if (q("#graph")) experiment(q("#graph"), p.experiment, p.sessionId);
+    if (q("#changed")) experiment(q("#changed"), p.mutation, p.sessionId + "-" + p.mutation.value);
+    if (q(".help input")) {
+      const field = q(".help input");
+      field.value = sessionStorage.getItem(queryKey) || "";
+      field.oninput = () => sessionStorage.setItem(queryKey, field.value);
+      q("form").onsubmit = (ev) => {
+        ev.preventDefault();
+        send("hint", { question: field.value });
+      };
+    }
+    if (q(".mutation input")) {
+      const field = q(".mutation input");
+      const key = "change:" + p.sessionId;
+      if (sessionStorage.getItem(key) !== null) field.value = sessionStorage.getItem(key);
+      field.oninput = () => {
+        sessionStorage.setItem(key, field.value);
+        for (const node of q(".mutation").querySelectorAll(":scope > p,:scope > strong,#changed"))
+          node.hidden = true;
+      };
+    }
+    if (q(".mutation form"))
+      q(".mutation form").onsubmit = (ev) => {
+        ev.preventDefault();
+        send("mutate", { value: q(".mutation input").valueAsNumber });
+      };
+    root.onclick = (ev) => {
+      const btn = ev.target.closest("button[data-action]");
+      if (!btn || busy || !active()) return;
+      const { action, id } = btn.dataset;
+      if (action === "continue") sessionStorage.setItem("guided:" + p.sessionId, "1");
+      if (action === "continue" || (action === "next" && page < p.stage)) {
+        page++;
+        return render(true);
+      }
+      if (page < p.stage && !(page === 0 && action === "bet")) return;
+      if (action === "bet" && p.choice !== undefined) return showToast("最初的想法已记录，可以在图上验证它。");
+      if (action === "rule") {
+        rules = rules.includes(id) ? rules.filter((x) => x !== id) : rules.concat(id);
+        sessionStorage.setItem(rulesKey, rules.join(","));
+        return render();
+      }
+      if (action === "verify" && !rules.length) return showToast("先选出你想给小阶的提醒。");
+      send(action, { id, index: Number(id), selectedRuleIds: rules });
+    };
+    if (page === 3 && q(".mutation input") && sessionStorage.getItem("change:" + p.sessionId) !== null) {
+      q(".mutation").open = true;
+      q(".mutation input").oninput();
+    }
+    if (scroll) window.scrollTo({ top: 0 });
+    else if (page === 0 && p.choice !== undefined && matchMedia("(max-width:800px)").matches)
+      q(".lab")?.scrollIntoView({ block: "start" });
+  }
   render();
 }

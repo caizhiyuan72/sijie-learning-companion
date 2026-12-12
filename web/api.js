@@ -1,49 +1,29 @@
-/**
- * Shared client API helpers, anonymous lab player ID (zero-login!),
- * and subtle toast notifications.
- */
-
 const PLAYER_ID_KEY = "sijie_v2_player_id";
-const NICKNAME_KEY = "sijie_v2_nickname";
-
+const fallback =
+  "lab-" +
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) => v.toString(16).padStart(2, "0")).join("");
 export function getPlayerId() {
   try {
-    let id = localStorage.getItem(PLAYER_ID_KEY);
-    if (!id) {
-      id = `lab-${Math.random().toString(36).slice(2, 10)}`;
-      localStorage.setItem(PLAYER_ID_KEY, id);
-    }
+    const id = localStorage.getItem(PLAYER_ID_KEY) || fallback;
+    localStorage.setItem(PLAYER_ID_KEY, id);
     return id;
   } catch {
-    return "lab-guest";
+    return fallback;
   }
 }
-
-export function getSavedNickname() {
-  try {
-    return localStorage.getItem(NICKNAME_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function saveNickname(name) {
-  try {
-    localStorage.setItem(NICKNAME_KEY, String(name || "").trim().slice(0, 20));
-  } catch {}
-}
-
+export const post = (key, body = {}) =>
+  apiFetch("/api/session/" + key, { method: "POST", body: { ...body, playerId: getPlayerId() } });
 export async function apiFetch(path, options = {}) {
   const headers = {
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-    ...(options.headers || {})
+    ...(options.headers || {}),
   };
   const res = await fetch(path, {
     ...options,
     headers,
     ...(options.body !== undefined && typeof options.body !== "string"
       ? { body: JSON.stringify(options.body) }
-      : {})
+      : {}),
   });
   const ct = res.headers.get("content-type") || "";
   const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : await res.text();
@@ -60,20 +40,25 @@ let toastTimer = null;
 export function showToast(message, isError = false) {
   const el = document.getElementById("v2Toast");
   if (!el) return;
+  el.hidden = false;
   el.textContent = message;
   el.className = `toast is-visible${isError ? " is-error" : ""}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
-    el.className = "toast";
+    el.hidden = true;
   }, 3400);
 }
 
 export function escapeHtml(str) {
-  return String(str ?? "").replace(/[&<>'"]/g, ch => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    "'": "&#39;",
-    '"': "&quot;"
-  })[ch]);
+  return String(str ?? "").replace(
+    /[&<>'"]/g,
+    (ch) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "'": "&#39;",
+        '"': "&quot;",
+      })[ch],
+  );
 }

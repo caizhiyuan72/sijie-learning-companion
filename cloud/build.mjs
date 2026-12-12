@@ -41,21 +41,6 @@ function bindDraftForm`);
 app = app.replace(/pill\.querySelector\("span:last-child"\)\.textContent = configured \? "AI服务可用" : "AI服务暂不可用 · 请填写密钥";/, `pill.querySelector("span:last-child").textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请联系管理员";`);
 await writeFile(appPath, app);
 
-// Also strip the local-only DeepSeek key form from the v2 cloud bundle
-const v2HomePath = join(publicDir, "web", "features", "home-entry.js");
-let v2Home = await readFile(v2HomePath, "utf8");
-v2Home = v2Home.replace(/function aiConfigTemplate\(modelStatus\) \{[\s\S]*?\n\}\n\nfunction bindAiConfigForm/, `function aiConfigTemplate() {\n  return "";\n}\n\nfunction bindAiConfigForm`);
-v2Home = v2Home.replace(/function bindAiConfigForm\(root, onStatusChange\) \{[\s\S]*?\n\}\n\n\/\*\*/, `function bindAiConfigForm() {}\n\n/**`);
-await writeFile(v2HomePath, v2Home);
-
-const v2MainPath = join(publicDir, "web", "main.js");
-let v2Main = await readFile(v2MainPath, "utf8");
-v2Main = v2Main.replace(
-  `textEl.textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请填写密钥";`,
-  `textEl.textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请联系管理员";`
-);
-await writeFile(v2MainPath, v2Main);
-
 const teacherHtmlPath = join(publicDir, "teacher.html");
 let teacherHtml = await readFile(teacherHtmlPath, "utf8");
 teacherHtml = teacherHtml
@@ -70,4 +55,3 @@ teacherJs = teacherJs.replaceAll("本机可留空口令。", "云端必须输入
 await writeFile(teacherJsPath, teacherJs);
 
 console.log(`Cloudflare Worker assets prepared at ${publicDir}`);
-
