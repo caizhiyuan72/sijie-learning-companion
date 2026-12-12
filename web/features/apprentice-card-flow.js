@@ -180,7 +180,6 @@ export function workspace(root, steps, initial, active) {
       const old = page,
         oldStep = p.guide?.number;
       if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
-      if (action === "discard-rewrite") sessionStorage.removeItem("rewrite:" + p.sessionId);
       if (action === "challenge") sessionStorage.removeItem("exam:" + p.sessionId);
       if (["teach", "challenge", "confirm-challenge"].includes(action)) {
         sessionStorage.removeItem(rulesKey);
@@ -273,7 +272,7 @@ export function workspace(root, steps, initial, active) {
     </details>`;
     const paper = `<section class="paper ${exam ? "exam-paper" : ""}" aria-label="${exam ? "你的考题" : "题目与探索"}">
       ${exam ? `<div class="exam-caption">${icon("book")} 你的考题 ${stamp}</div><p class="newproblem"></p>` : ""}
-      ${verified ? "" : `<small class="unverified">AI 参考讲解 · 未独立验算${exam ? "" : "，不计入掌握记录"}</small>`}
+      ${verified ? "" : `<small class="unverified">AI 参考 · 未独立验算，不计入掌握记录</small>`}
       ${problem}${lab}
     </section>`;
     const guiding = page === 1 && p.guide;

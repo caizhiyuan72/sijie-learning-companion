@@ -11,8 +11,8 @@ export function getPlayerId() {
     return fallback;
   }
 }
-export const post = (key, body = {}) =>
-  apiFetch("/api/session/" + key, { method: "POST", body: { ...body, playerId: getPlayerId() } });
+export const post = (key, body = {}, options = {}) =>
+  apiFetch("/api/session/" + key, { ...options, method: "POST", body: { ...body, playerId: getPlayerId() } });
 export async function apiFetch(path, options = {}) {
   const headers = {
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),

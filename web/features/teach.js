@@ -1,3 +1,4 @@
+import { mountIdeas } from "./rewrite-editor.js";
 import { post, escapeHtml as e, showToast } from "../api.js";
 import { icon } from "../art.js";
 import { experiment } from "../sandboxes/sandbox-host.js";
@@ -13,27 +14,20 @@ export function challengePanel(p, selected, next) {
     c = x.change;
   if (x.phase === "edit") {
     const growth = p.experiment?.kind === "growth";
-    const key = "rewrite:" + p.sessionId;
-    let stored;
-    try {
-      stored = JSON.parse(sessionStorage.getItem(key) || "null");
-    } catch {
-      sessionStorage.removeItem(key);
-    }
-    const mode = stored?.mode || x.proposal?.mode;
     const changed = !!x.proposal;
     const modes = x.modes || [];
-    const tools = `<div class="directions" role="group" aria-label="改题方式">${!changed ? `<button data-mode="" aria-pressed="${!mode}">${c ? "改数字" : "建议题"}</button>` : ""}${modes.map((s) => `<button data-mode="${s}" aria-pressed="${mode === s}">${s}</button>`).join("")}</div>
- <div class="rewrite" ${mode ? "" : "hidden"}><label for="idea">试着用一句话说说你的改法</label>
- <textarea rows="3" id="idea" maxlength="180" placeholder="例如，把已知量和未知量对调">${e(stored?.request ?? x.proposal?.request)}</textarea>
- <small class="idea-info"></small><button class="idea-example">用建议填入</button><button class="create-idea">${changed ? "重新生成" : "预览新题"} →</button></div>`;
+    const tools = `<div class="directions" role="group" aria-label="改题方式">${!changed ? `<button data-mode="" aria-pressed="true">${c ? "改数字" : "建议题"}</button>` : ""}${modes.map((s) => `<button data-mode="${s}" aria-pressed="false">${s}</button>`).join("")}</div>
+ <div class="rewrite" hidden><label for="idea">你想怎么考小阶？</label>
+ <textarea rows="3" id="idea" maxlength="180" placeholder="写下你的改法，也可以换个建议"></textarea>
+ <div class="idea-meta"><small role="status" class="idea-info"></small><button class="restore-idea" hidden>恢复我的改法</button></div>
+ <div class="idea-actions"><button class="idea-example">↻ 换个建议</button><button class="create-idea">预览新题 →</button></div></div>`;
     if (changed)
-      return `<div class="comparison"><small>原题</small><p>${e(p.rawProblem)}</p><small>${e(x.proposal.mode)} · 改法</small><p>${e(x.proposal.request)}</p></div>
- ${next("确认，考小阶", "confirm-challenge")}<details class="edit-again"><summary>继续修改</summary>${tools}<button data-action="discard-rewrite">回到建议题</button></details>`;
-    return `${tools}<div class="number-idea" ${mode ? "hidden" : ""}>
+      return `<div class="comparison"><small>${e(x.proposal.mode)} · 改法</small><p>${e(x.proposal.request)}</p></div>
+ ${next("确认，考小阶", "confirm-challenge")}<details class="edit-again"><summary>继续修改</summary>${tools}<button data-action="discard-rewrite">放弃预览，返回编辑</button></details>`;
+    return `${tools}<div class="number-idea">
       ${
         c
-          ? `<p>拖动滑块或输入数字，题目会同步更新。</p>
+          ? `<p>拖动数字，或选个新问法试试。</p>
       <form class="editor">
         ${growth ? field("start", "一月销量（本）", 1, Math.min(10000, c.max - 1), p.experiment.params.start) : ""}
         ${field("value", c.label, growth ? 2 : c.min, c.max, c.next)}
@@ -42,7 +36,7 @@ export function challengePanel(p, selected, next) {
           : "<p>这道参考题已由 AI 复核，暂时无法独立验算。直接拿它考小阶吧。</p>"
       }
       ${next("出题考小阶", "challenge", c ? `<button type="button" class="suggest">${icon("swap")} 换一道建议题</button>` : "")}</div>
- ${x.goals?.length ? `<section class="targets"><strong>也可以选个出题目标</strong><div>${x.goals.map((g) => `<button data-goal="${g.id}">${e(g.label)}</button>`).join("")}</div></section>` : ""}`;
+ ${x.goals?.length ? `<section class="targets"><strong>想让小阶挑战什么？</strong><div>${x.goals.map((g) => `<button data-goal="${g.id}">${e(g.label)}</button>`).join("")}</div></section>` : ""}`;
   }
   if (x.phase === "teach")
     return `<div class="scratch" role="status">
@@ -98,76 +92,24 @@ export function mountEditor(root, p, formulas, compare, send) {
       );
   }
   display(x);
-  const idea = q("#idea");
-  if (idea) {
-    const ideaKey = "rewrite:" + p.sessionId;
-    for (const btn of root.querySelectorAll("[data-goal]"))
-      btn.onclick = async () => {
-        const old = sessionStorage.getItem(ideaKey);
-        sessionStorage.removeItem(ideaKey);
-        await send("rewrite-problem", { goalId: Number(btn.dataset.goal) });
-        if (btn.isConnected && old !== null) sessionStorage.setItem(ideaKey, old);
-      };
-    const selected = () => q(".directions [aria-pressed=true]")?.dataset.mode;
-    const target = () => selected() === x.modes[5] && x.goals?.find((g) => g.label === idea.value.trim());
-    const explain = () => {
-      if (x.proposal) {
-        const dirty = selected() !== x.proposal.mode || idea.value.trim() !== x.proposal.request;
-        q('[data-action="confirm-challenge"]').disabled = dirty;
-        if (dirty) q(".edit-again").open = true;
-      }
-      const index = x.modes.indexOf(selected());
-      const local =
-        target() ||
-        (p.verified && idea.value === x.ideas[index] && (p.experiment?.kind === "growth" || index === 5));
-      q(".idea-info").textContent = local
-        ? "这条改法可以直接验算。"
-        : "由 DeepSeek 改题并复核。请只写数学条件。";
-    };
-    const save = () => {
-      explain();
-      sessionStorage.setItem(ideaKey, JSON.stringify({ mode: selected(), request: idea.value }));
-    };
-    explain();
-    const suggest = () => {
-      idea.value = x.ideas[x.modes.indexOf(selected())] || "";
-      save();
-    };
-    idea.oninput = save;
-    q(".idea-example").onclick = suggest;
-    root.querySelectorAll("[data-mode]").forEach(
-      (btn) =>
-        (btn.onclick = () => {
-          const wasIdea = x.ideas.includes(idea.value);
-          root.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b === btn));
-          q(".rewrite").hidden = !selected();
-          if (q(".number-idea")) q(".number-idea").hidden = !!selected();
-          if (selected() && (!idea.value || wasIdea)) suggest();
-          save();
-          if (!selected() && form) refresh();
-        }),
-    );
-    q(".create-idea").onclick = async (ev) => {
-      if (!idea.value.trim()) return showToast("先写下你想改的条件。");
-      const btn = ev.currentTarget,
-        old = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = "正在改题并复核…";
-      const goal = target();
-      await send("rewrite-problem", goal ? { goalId: goal.id } : { mode: selected(), request: idea.value });
-      btn.disabled = false;
-      btn.textContent = old;
-    };
+  if (!q("#idea")) return;
+  if (!form) {
+    mountIdeas(root, p, send, values, () => "");
+    return () => send("challenge");
   }
-  if (!form) return () => send("challenge");
   const status = q(".edit-status");
   let revision = 0,
     timer;
-  const problem = () => {
+  const invalid = () => {
     const f = fields.find((el) => !el.validity.valid);
     if (f) return `请填写 ${f.min} 到 ${f.max} 之间的整数。`;
     const { value, start } = values();
     if (start !== undefined && start >= value) return "三月销量要大于一月销量。";
+    return "";
+  };
+  const problem = () => {
+    if (invalid()) return invalid();
+    const { value, start } = values();
     const original = p.experiment.params;
     if (value === original[x.change.key] && (start === undefined || start === original.start))
       return "试试一个和原题不同的数字。";
@@ -177,9 +119,10 @@ export function mountEditor(root, p, formulas, compare, send) {
     const token = ++revision;
     clearTimeout(timer);
     sessionStorage.setItem(key, JSON.stringify(fields.map((f) => f.value)));
+    updateIdeas();
     status.textContent = problem();
     button.disabled = !!status.textContent;
-    if (button.disabled) return;
+    if (invalid()) return;
     const inputs = values();
     timer = setTimeout(async () => {
       try {
@@ -189,7 +132,7 @@ export function mountEditor(root, p, formulas, compare, send) {
           action: "preview",
           ...inputs,
         });
-        if (token === revision && form.isConnected && !q(".number-idea").hidden) display(v);
+        if (token === revision && form.isConnected) display(v);
       } catch (err) {
         if (token === revision && form.isConnected)
           status.textContent = "预览暂未更新，可重新调整数字或直接出题。";
@@ -216,7 +159,8 @@ export function mountEditor(root, p, formulas, compare, send) {
       refresh();
     };
   });
-  if (saved && !q(".number-idea")?.hidden) refresh();
+  const updateIdeas = mountIdeas(root, p, send, values, invalid);
+  if (saved) refresh();
   q(".suggest").onclick = () => {
     const { min, max, key: prop } = x.change,
       original = p.experiment.params,

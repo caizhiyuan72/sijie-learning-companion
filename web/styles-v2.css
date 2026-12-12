@@ -2085,8 +2085,24 @@ mark {
   color: var(--pine);
   font-weight: 600;
 }
+.idea-meta,
+.idea-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.idea-meta {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.idea-meta button {
+  min-height: 32px;
+  color: var(--jade);
+}
 .rewrite .create-idea {
-  float: right;
+  margin-left: auto;
   color: white;
   background: var(--pine);
   padding: 0 16px;
@@ -2106,9 +2122,8 @@ mark {
 }
 
 .idea-info {
-  display: block;
   color: var(--muted);
-  margin: 0 0 10px;
+  font-size: inherit;
 }
 .observe {
   border-left: 3px solid var(--sun);
