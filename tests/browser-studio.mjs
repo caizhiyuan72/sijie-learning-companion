@@ -5,7 +5,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 const env = process.env;
 const { chromium } = await import(
-  env.PLAYWRIGHT_MODULE_PATH ? pathToFileURL(join(env.PLAYWRIGHT_MODULE_PATH, "index.mjs")).href : "playwright"
+  env.PLAYWRIGHT_MODULE_PATH
+    ? pathToFileURL(join(env.PLAYWRIGHT_MODULE_PATH, "index.mjs")).href
+    : "playwright"
 );
 const out = env.STUDIO_OUTPUT || ".recovery/screens";
 await mkdir(out, { recursive: true });
@@ -28,7 +30,11 @@ try {
         return document.fonts.ready;
       });
       await page.screenshot({ path: join(out, width + "-" + name + ".png"), fullPage: true });
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, width + " " + name);
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+        width + " " + name,
+      );
     };
     const click = async (action, text) => {
       let btn = page.locator('[data-action="' + action + '"]');
@@ -58,19 +64,80 @@ try {
     await page.waitForSelector("ins");
     await shot("corrected");
     await click("next");
-    await click("predict", "23");
+    await page.waitForSelector(".editor");
+    const initial = await page.inputValue("#valueValue");
+    await page.click(".suggest");
+    assert.notEqual(await page.inputValue("#valueValue"), initial);
+    await page.fill(".editor input[type=range]", "1300");
+    assert.equal(await page.inputValue("#valueValue"), "1300");
+    await page.waitForSelector(".newproblem:has-text('1300')");
+    await shot("author");
+    await page.reload();
+    await page.waitForSelector(".newproblem:has-text('1300')");
+    await click("challenge");
+    await page.waitForSelector(".scratch");
     await click("rule", "多卖 2 件");
-    await click("rule", "总利润下");
+    await click("teach");
+    await page.waitForSelector(".learned");
+    await page.reload();
+    await page.waitForSelector(".learned");
+    await click("rule", "总利润的上限");
     await shot("variant");
-    await click("verify");
-    await page.click(".mutation summary");
-    await page.fill(".mutation input", "1300");
-    await page.click(".mutation button");
-    await page.waitForSelector("#changed svg");
+    await click("teach");
+    await page.waitForSelector(".worked");
+    assert.match(await page.innerText(".worked"), /无法达到目标/);
     await shot("result");
+    await click("again");
+    await page.waitForSelector(".editor");
+    assert.notEqual(await page.inputValue("#valueValue"), "1300");
     await page.click("#history");
     await page.waitForSelector(".history > .record");
     await shot("history");
+    await page.click(".brand");
+    await page.fill(
+      "textarea",
+      "某书店一月份卖出图书200本，三月份卖出288本。假设二月和三月的月增长率相同，求月增长率。",
+    );
+    await page.click("form .primary");
+    await click("bet");
+    await click("continue");
+    await click("guide", "200(");
+    await click("skip");
+    await page.waitForSelector(".sheet");
+    await page.reload();
+    await page.waitForSelector(".sheet");
+    assert.equal(await page.locator(".solution").count(), 0);
+    await shot("skipped");
+    await click("back-guide");
+    await page.waitForSelector(".math");
+    await click("skip");
+    await page
+      .locator(".sheet button")
+      .filter({ hasText: /200x|只乘一次|正负两个值/ })
+      .click();
+    await click("reason", /包含上月销量|以上一个月|比值也必须/);
+    await click("repair", /200\(|连续乘|只取正值/);
+    await page.waitForSelector(".solution");
+    await click("next");
+    await page.fill("#startValue", "350");
+    assert.ok(await page.isDisabled("[data-action=challenge]"));
+    await page.fill("#startValue", "200");
+    await page.fill("#valueValue", "338");
+    await page.waitForSelector(".newproblem:has-text('338')");
+    await shot("growth-editor");
+    await click("challenge");
+    await page.waitForSelector(".scratch");
+    assert.match(await page.innerText(".scratch"), /34.5/);
+    await click("rule", "直接相加");
+    await click("teach");
+    await page.waitForSelector(".reply");
+    await shot("growth-retry");
+    await click("rule", "增长因子");
+    await click("rule", "二月的销量");
+    await click("teach");
+    await page.waitForSelector(".worked");
+    assert.match(await page.innerText(".worked"), /30%/);
+    await shot("growth-done");
     await page.close();
     console.log(width, "ok");
   }
@@ -80,8 +147,9 @@ try {
   retry.on("pageerror", (err) => errors.push(err.message));
   await retry.goto(env.STUDIO_URL || "http://localhost:4196");
   const problem = "某书店一月份卖出图书200本，三月份卖出288本。假设二月和三月的月增长率相同，求月增长率。";
-  await retry.route("**/api/session/start", (route) =>
-    route.fulfill({ status: 502, json: { code: "AI_VERIFICATION_FAILED", error: "核验失败" } }),
+  await retry.route(
+    "**/api/session/start",
+    (route) => route.fulfill({ status: 502, json: { code: "AI_VERIFICATION_FAILED", error: "核验失败" } }),
     { times: 1 },
   );
   await retry.fill("textarea", problem);

@@ -254,9 +254,14 @@ function draw(kind, p, [x, y], s) {
   }
 }
 
-export function experiment(host, { kind, params: p }, key) {
+export function experiment(host, { kind, params: p }, key, solved = false) {
   const controls = graphs[kind]?.(p);
   if (!controls) return;
+  if (solved && kind === "growth") {
+    const middle = Math.sqrt(p.start * p.end);
+    if (Number.isInteger(middle)) controls[0].value = middle;
+  }
+  if (solved && kind === "angles") controls[0].value = [p.a, p.b, p.c].indexOf(Math.max(p.a, p.b, p.c)) + 1;
   const k = "lab:" + key;
   let saved;
   try {

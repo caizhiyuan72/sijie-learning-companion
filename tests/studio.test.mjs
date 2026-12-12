@@ -189,6 +189,24 @@ function reviewed(request, plan) {
     .join("");
   return { valid: true, votes, issues: [] };
 }
+for (const missing of [false, true])
+  test("DeepSeek: indexed votes, missing first pair = " + missing, async () => {
+    const plan = buildLesson(bank[0]);
+    const { model } = client((q, i) => {
+      if (i % 2) return plan;
+      const check = reviewed(q, plan);
+      const pairs = JSON.parse(q.messages.at(-1).content).candidate.pairs;
+      const votes = Object.fromEntries(pairs.map(({ id }, index) => [id, check.votes[index]]).reverse());
+      if (missing) {
+        delete votes.q1;
+        votes.unknown = "A";
+      }
+      return { ...check, votes };
+    });
+    const result = prepare({ rawProblem: "一道需要参考讲解的题目" }, model);
+    if (missing) await assert.rejects(result, { code: "AI_VERIFICATION_FAILED" });
+    else assert.equal((await result).verified, false);
+  });
 test("DeepSeek: cannot award independent verification, even via extra JSON fields", async () => {
   const plan = buildLesson(bank[0]);
   const { model } = client((q, i) => (i === 1 ? plan : reviewed(q, plan)));

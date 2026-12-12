@@ -1,8 +1,9 @@
 import { post, showToast, escapeHtml as e } from "../api.js";
 import { buddy, icon } from "../art.js";
 import { experiment } from "../sandboxes/sandbox-host.js";
+import { challengePanel, mountEditor } from "./teach.js";
 
-const names = ["直觉", "理解", "找茬", "变式"];
+const names = ["直觉", "理解", "找茬", "考考小阶"];
 const next = (label, action) =>
   `<div class="next"><button class="primary" data-action="${action}">${label} ${icon("arrow")}</button></div>`;
 const choices = (options, action, selected = []) =>
@@ -64,9 +65,11 @@ function formulas(root) {
 function guide(p) {
   const s = p.guide;
   return `${p.notes.map((n) => `<details class="done"><summary>${icon("check")} ${e(n.result)}</summary>${e(n.ask)}<p>${e(n.why)}</p></details>`).join("")}
-    <div class="label">第 ${s.number} / ${s.count} 步</div>
+    <div class="row guide-top"><span>第 ${s.number} / ${s.count} 步</span>
+    ${p.studioVersion ? '<button data-action="skip">我懂了，跳过 ' + icon("arrow") + "</button>" : ""}</div>
     ${s.decision ? `<p class="math"><small>${e(s.original)}</small><br>${s.demo ? "小阶示范" : "你的选择"} · ${e(s.decision)}</p>` : ""}
     <h2>${e(s.ask)}</h2>
+    ${s.feedback ? `<div role="status" class="note">${e(s.feedback)}</div>` : ""}
     ${s.hint ? `<aside class="note">${e(s.hint)}${s.small && s.small !== s.hint ? "<p>" + e(s.small) + "</p>" : ""}</aside>` : ""}
     ${choices(s.choices, "guide")}
     <div class="help">${s.help < 3 ? `<button data-action="hint">${icon("spark")}${["给我一点提示", "拆成小问题", "示范这一步"][s.help]}</button>` : ""}
@@ -76,8 +79,12 @@ function draft(p) {
   return `<h2>${p.repair ? "一起看看修正后的草稿" : "哪一行需要改一改？"}</h2>
     <div class="sheet">${p.draft.map((d, i) => `<button data-action="line" data-id="${i}" class="${i === p.selected ? "circled" : ""}" ${p.repairs ? "disabled" : ""}><b>0${i + 1}</b><span><small>${e(d.ask)}</small>${p.repair && i === p.selected ? `<del>${e(d.text)}</del> <ins>${e(p.repair)}</ins>` : e(d.text)}</span></button>`).join("")}</div>
     ${p.repair ? '<p class="note">这一步改好了。现在把这个想法用到新题里吧。</p>' : p.repairs ? "怎么改这一行？" + choices(p.repairs, "repair") : p.reasons ? "用哪条依据可以纠正我？" + choices(p.reasons, "reason") : ""}
-    <details class="solution"><summary>核对完整解答</summary>${p.notes.map((n) => `<p>${e(n.result)} · ${e(n.why)}</p>`).join("")}<p>${e(p.solution.details)}</p><strong>${e(p.solution.answer)}</strong></details>
-    ${next(p.repair ? "试一道变式" : "跳过找茬，去做变式", "next")}`;
+    ${
+      p.solution
+        ? `<details class="solution"><summary>核对完整解答</summary>${p.notes.map((n) => `<p>${e(n.result)} · ${e(n.why)}</p>`).join("")}<p>${e(p.solution.details)}</p><strong>${e(p.solution.answer)}</strong></details>
+    ${next(p.repair ? "去考考小阶" : "跳过找茬，去考小阶", "next")}`
+        : '<p class="lock-info">修正这份草稿后，就能核对完整解答。</p><button data-action="back-guide">返回理解</button>'
+    }`;
 }
 function variant(p, rules) {
   const v = p.variant,
@@ -124,8 +131,11 @@ export function workspace(root, steps, initial, active) {
     root.setAttribute("aria-busy", "true");
     try {
       if (extra.question) q("form button").textContent = "思考中…";
-      if (action === "practice") {
-        const n = await post("start", { practiceId: p.sessionId });
+      if (action === "practice" || action === "again") {
+        const n = await post(
+          "start",
+          action === "again" ? { challengeId: p.sessionId } : { practiceId: p.sessionId },
+        );
         if (active()) location.hash = "/learn/" + n.sessionId;
         return;
       }
@@ -133,10 +143,17 @@ export function workspace(root, steps, initial, active) {
       if (!active()) return;
       const old = page;
       if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
+      if (action === "challenge") sessionStorage.removeItem("exam:" + p.sessionId);
+      if (action === "teach" || action === "challenge") {
+        sessionStorage.removeItem(rulesKey);
+        rules = [];
+      }
       p = res;
-      if (action !== "bet") page = p.stage;
-      if ((!p.feedback && action === "guide") || extra.question) sessionStorage.removeItem(queryKey);
-      render(old !== page);
+      if (action !== "bet")
+        page = p.skipped && ["guide", "hint"].includes(action) ? (p.guide ? 1 : 2) : p.stage;
+      if ((!(p.skipped ? p.guide?.feedback : p.feedback) && action === "guide") || extra.question)
+        sessionStorage.removeItem(queryKey);
+      render(old !== page || action === "teach" || action === "challenge");
     } catch (err) {
       showToast(err.message, true);
     } finally {
@@ -147,9 +164,10 @@ export function workspace(root, steps, initial, active) {
   }
   function render(scroll = false) {
     const collapsed = page > 0 && matchMedia("(max-width:800px)").matches;
+    const exam = page === 3 && p.exam;
     const mode = p.finished
       ? "happy"
-      : p.feedback
+      : p.feedback || exam?.phase === "teach"
         ? "ask"
         : p.repair && page === 2
           ? "aha"
@@ -177,18 +195,28 @@ export function workspace(root, steps, initial, active) {
       page = +btn.dataset.page;
       render(true);
     };
-    root.innerHTML = `<div class="workbench">
+    const paper = exam
+      ? `<div class="paper exam-paper">
+       <div class="exam-caption">${icon("book")} 你的考题</div>
+       <p class="newproblem"></p>
+       <small>${p.verified ? "可独立验算" : "AI 参考讲解 · 未独立验算"}</small>
+       <details class="problem"><summary>对照原题</summary><p>${e(p.rawProblem)}</p></details>
+       ${exam.experiment ? `<details class="lab" ${collapsed ? "" : "open"}><summary>${icon("spark")} 新题图示</summary><div id="graph"></div></details>` : ""}
+     </div>`
+      : `
      <div class="paper"><details class="problem" ${collapsed ? "" : "open"}><summary>${icon("book")} ${e(p.topic)}</summary><p>${e(p.rawProblem)}</p></details>
        <small>${p.verified ? "已独立验算" : "AI 参考讲解 · 未独立验算，不计入掌握记录"}</small>
        ${p.choice !== undefined && page > 0 ? `<p class="guess">我的猜想 · ${e(chosen())}</p>` : ""}
        ${p.experiment ? `<details class="lab" ${collapsed ? "" : "open"}><summary>${icon("spark")}动手试试</summary><div id="graph"></div></details>` : ""}
-     </div>
-     <article><div class="companion">${buddy(mode)}<div><small>小阶</small><h3>${["先猜一猜", "一起想一想", "小阶的草稿纸", "变式实验"][page]}</h3></div></div>
-       ${p.feedback && page === p.stage ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
-       ${page === 0 ? intro : page === 1 ? (p.stage === 1 ? guide(p) : p.notes.map((n) => `<div class="math">${e(n.result)}</div>${e(n.why)}`).join("") + next("查看草稿", "continue")) : page === 2 ? draft(p) : variant(p, rules)}
+     </div>`;
+    root.innerHTML = `<div class="workbench">${paper}
+     <article><div class="companion">${buddy(mode)}<div><small>小阶</small><h3>${["先猜一猜", "一起想一想", "小阶的草稿纸", "考考小阶"][page]}</h3></div></div>
+       ${p.feedback && !exam && page === p.stage ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
+       ${page === 0 ? intro : page === 1 ? (p.guide ? guide(p) : p.notes.map((n) => `<div class="math">${e(n.result)}</div>${e(n.why)}`).join("") + next("查看草稿", "continue")) : page === 2 ? draft(p) : exam ? challengePanel(p, rules, next) : variant(p, rules)}
      </article></div>`;
     formulas(root);
-    if (q("#graph")) experiment(q("#graph"), p.experiment, p.sessionId);
+    const submitExam = exam && mountEditor(root, p, formulas, compare, send);
+    if (!exam && q("#graph")) experiment(q("#graph"), p.experiment, p.sessionId);
     if (q("#changed")) experiment(q("#changed"), p.mutation, p.sessionId + "-" + p.mutation.value);
     if (q(".help input")) {
       const field = q(".help input");
@@ -218,19 +246,34 @@ export function workspace(root, steps, initial, active) {
       const btn = ev.target.closest("button[data-action]");
       if (!btn || busy || !active()) return;
       const { action, id } = btn.dataset;
+      if (action === "challenge") return submitExam();
+      if (action === "back-guide") {
+        page = 1;
+        return render(true);
+      }
+      if (action === "skip" && p.skipped) {
+        page = 2;
+        return render(true);
+      }
       if (action === "continue") sessionStorage.setItem("guided:" + p.sessionId, "1");
       if (action === "continue" || (action === "next" && page < p.stage)) {
         page++;
         return render(true);
       }
-      if (page < p.stage && !(page === 0 && action === "bet")) return;
-      if (action === "bet" && p.choice !== undefined) return showToast("最初的想法已记录，可以在图上验证它。");
+      if (
+        page < p.stage &&
+        !(page === 0 && action === "bet") &&
+        !(page === 1 && p.guide && action === "guide")
+      )
+        return;
+      if (action === "bet" && p.choice !== undefined)
+        return showToast("最初的想法已记录，可以在图上验证它。");
       if (action === "rule") {
         rules = rules.includes(id) ? rules.filter((x) => x !== id) : rules.concat(id);
         sessionStorage.setItem(rulesKey, rules.join(","));
         return render();
       }
-      if (action === "verify" && !rules.length) return showToast("先选出你想给小阶的提醒。");
+      if (["teach", "verify"].includes(action) && !rules.length) return showToast("先选出你想给小阶的提醒。");
       send(action, { id, index: Number(id), selectedRuleIds: rules });
     };
     if (page === 3 && q(".mutation input") && sessionStorage.getItem("change:" + p.sessionId) !== null) {
