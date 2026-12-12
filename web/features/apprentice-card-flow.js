@@ -6,7 +6,7 @@ const names = ["直觉", "理解", "找茬", "变式"];
 const next = (label, action) =>
   `<div class="next"><button class="primary" data-action="${action}">${label} ${icon("arrow")}</button></div>`;
 const choices = (options, action, selected = []) =>
-  `<div class="choices">${options.map(({ id, label }, i) => `<button data-action="${action}" data-id="${id}" aria-pressed="${selected.includes(id)}"><b>${selected.includes(id) ? icon("check") : String.fromCharCode(65 + i)}</b>${e(label)}</button>`).join("")}</div>`;
+  `<div class="choices">${options.map(({ id, label }, i) => `<button data-action="${action}" data-id="${id}" aria-pressed="${selected.includes(id)}"><b>${action === "rule" && selected.includes(id) ? icon("check") : String.fromCharCode(65 + i)}</b>${e(label)}</button>`).join("")}</div>`;
 const compare = (a, b) =>
   b.includes("$")
     ? e(b)

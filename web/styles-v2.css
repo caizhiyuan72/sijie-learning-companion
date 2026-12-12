@@ -932,6 +932,8 @@ input[type="range"] {
   border-radius: 12px;
 }
 .sheet b {
+  flex: 0 0 2ch;
+  white-space: nowrap;
   font-size: 12px;
   color: #82795f;
 }
@@ -1094,7 +1096,8 @@ mark {
   .next button {
     width: 100%;
   }
-  body:has(input:focus:not([type="range"])) .next {
+  body:has(input:focus:not([type="range"])) .next,
+  article:has(.mutation[open]) .finish .next {
     position: static;
   }
 }

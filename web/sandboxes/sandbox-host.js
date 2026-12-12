@@ -9,6 +9,8 @@ const label = (x, y, v) =>
 const dash = 'stroke-dasharray="4 5" opacity=".65"';
 const range = (label, min, max, value, step = 1) => ({ label, min, max, value, step });
 const graphs = {
+  growth: (p) => [range("试一试二月销量（本）", p.start, p.end, p.start)],
+  angles: (p) => [range("观察第几个角", 1, 3, 1)],
   area: (p) => [range("顶点位置", 0, 100, 43)],
   road: (p) => [range("平移进度", 0, 100, 0), range("路宽", 0, Math.min(p.w, p.h), 1, 0.1)],
   garden: (p) => [range("垂直边长", 0, p.l / 2, Math.max(0.1, Math.floor(p.l * 1.7) / 10), 0.1)],
@@ -60,6 +62,43 @@ function plot(a, b, c, x, span) {
 }
 function draw(kind, p, [x, y], s) {
   switch (kind) {
+    case "growth": {
+      const end = (x * x) / p.start;
+      const k = 124 / Math.max(p.end, end);
+      const bars = [p.start, x, end].map((v, i) => {
+        const left = 36 + 106 * i,
+          y = 165 - v * k;
+        return (
+          rect(left, y, 62, 165 - y, i === 1 ? "#f9d58b" : "#b1e0c4") +
+          label(left + 31, y - 10, n(v)) +
+          label(left + 31, 187, ["一月", "二月", "三月"][i])
+        );
+      });
+      const hit = x * x === p.start * p.end;
+      return [
+        bars.join("") + line(8, 165 - p.end * k, 342, 165 - p.end * k, dash),
+        "按相同增长率推算 · 三月目标 " +
+          p.end +
+          " 本 · " +
+          (hit ? "刚好达到" : end > p.end ? "高于目标" : "低于目标"),
+      ];
+    }
+    case "angles": {
+      const parts = [p.a, p.b, p.c],
+        total = p.a + p.b + p.c;
+      const point = (t) => [175 - 142 * Math.cos(t), 166 - 142 * Math.sin(t)].map(n).join(" ");
+      let start = 0;
+      const arcs = parts.map((part, i) => {
+        const end = start + (Math.PI * part) / total;
+        const arc = `<path d="M175 166 L${point(start)} A142 142 0 0 1 ${point(end)} Z" fill="${i + 1 === x ? "#f9d58b" : "#d9eee4"}"/>`;
+        start = end;
+        return arc;
+      });
+      return [
+        arcs.join("") + label(175, 189, "三个内角拼成一个平角"),
+        "第 " + x + " 个角占 " + parts[x - 1] + " 份 · 一共 " + total + " 份",
+      ];
+    }
     case "line":
       return plot(0, p.a, p.b, x, Math.abs(p.x) + 2);
     case "quad":

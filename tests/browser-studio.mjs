@@ -74,6 +74,27 @@ try {
     await page.close();
     console.log(width, "ok");
   }
+  // Simulate one rejected plan. Retry must use the original question and the real local solver.
+  const retry = await browser.newPage({ viewport: { width: 375, height: 800 } });
+  retry.setDefaultTimeout(5000);
+  retry.on("pageerror", (err) => errors.push(err.message));
+  await retry.goto(env.STUDIO_URL || "http://localhost:4196");
+  const problem = "某书店一月份卖出图书200本，三月份卖出288本。假设二月和三月的月增长率相同，求月增长率。";
+  await retry.route("**/api/session/start", (route) =>
+    route.fulfill({ status: 502, json: { code: "AI_VERIFICATION_FAILED", error: "核验失败" } }),
+    { times: 1 },
+  );
+  await retry.fill("textarea", problem);
+  await retry.click("form .primary");
+  await retry.waitForSelector("#review-error");
+  assert.equal(await retry.inputValue("textarea"), problem);
+  await retry.getByRole("button", { name: "重新尝试" }).click();
+  await retry.waitForSelector("[data-action=bet]");
+  assert.equal(await retry.locator("#graph").count(), 0);
+  await retry.locator("[data-action=bet]").first().click();
+  await retry.locator("#graph input").fill("240");
+  assert.match(await retry.innerText("#graph output"), /刚好达到/);
+  await retry.close();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

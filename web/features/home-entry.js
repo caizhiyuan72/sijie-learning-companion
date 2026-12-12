@@ -28,6 +28,7 @@ export function home(root, records, begin, active) {
     <div class="hello"><div><h1>今天，想弄懂<span>什么</span>？</h1><p>有些数学题，换个角度就明白了。</p></div>${buddy()}</div>
     <form class="composer">
       <div id="note" hidden></div>
+      <div class="note" id="review-error" role="status" hidden></div>
       <textarea maxlength="4000" rows="3" aria-label="题目文字" placeholder="把你正在思考的数学题放在这里，或粘贴一张题图…"></textarea>
       <div id="preview"></div>
       <div class="row"><button type="button" class="upload">${icon("image")}添加题图</button>
@@ -42,6 +43,7 @@ export function home(root, records, begin, active) {
   const text = $("textarea"),
     file = $("input"),
     note = $("#note"),
+    failure = $("#review-error"),
     primary = $(".primary"),
     preview = $("#preview");
   let confirmed = false,
@@ -50,8 +52,15 @@ export function home(root, records, begin, active) {
     busy = value;
     for (const btn of root.querySelectorAll("button,input,textarea")) btn.disabled = value;
     primary.innerHTML =
-      (busy ? "正在整理…" : confirmed ? "确认题意，开始" : draft.image ? "识别题目" : "开始思考") +
-      icon("arrow");
+      (busy
+        ? "正在整理…"
+        : !failure.hidden
+          ? "重新尝试"
+          : confirmed
+            ? "确认题意，开始"
+            : draft.image
+              ? "识别题目"
+              : "开始思考") + icon("arrow");
   }
   function previewImage() {
     preview.innerHTML = draft.image
@@ -64,11 +73,16 @@ export function home(root, records, begin, active) {
       };
     confirmed = false;
     note.hidden = true;
+    failure.hidden = true;
     lock(false);
   }
   text.value = draft.text;
   text.oninput = () => {
     draft.text = text.value;
+    if (!failure.hidden) {
+      failure.hidden = true;
+      lock(busy);
+    }
     try {
       sessionStorage.setItem("draft", draft.text);
     } catch {}
@@ -109,6 +123,7 @@ export function home(root, records, begin, active) {
       text.focus();
       return showToast("先写下题目或添加一张题图。");
     }
+    failure.hidden = true;
     lock(true);
     try {
       const review = await begin(
@@ -141,7 +156,13 @@ export function home(root, records, begin, active) {
         } catch {}
       }
     } catch (e) {
-      showToast(e.message, true);
+      if (!puzzleId && e.code === "AI_VERIFICATION_FAILED") {
+        failure.textContent =
+          draft.image && !confirmed
+            ? "小阶没能核对清楚题图。图片已保留，可以重试，或补充关键数字和条件。"
+            : "这次讲解没有通过核验。题目已保留，可以重试，或补充条件和要求。";
+        failure.hidden = false;
+      } else showToast(e.message, true);
     } finally {
       lock(false);
     }
