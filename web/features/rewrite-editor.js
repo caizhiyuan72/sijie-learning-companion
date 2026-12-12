@@ -65,6 +65,7 @@ export function mountIdeas(root, p, send, values, invalid) {
   function status() {
     const dirty = x.proposal && (mode !== x.proposal.mode || idea.value.trim() !== x.proposal.request);
     if (more) {
+      if (q(".forecast")) q(".forecast").hidden = dirty;
       q('[data-action="confirm-challenge"]').disabled = !!dirty || submitting;
       if (dirty) more.open = true;
     }
@@ -234,7 +235,8 @@ export function mountIdeas(root, p, send, values, invalid) {
     preview.textContent = "预览新题 →";
     status();
   }
-  preview.onclick = () => generate({ mode, request: idea.value });
+  preview.onclick = () =>
+    generate({ mode, request: idea.value, source: drafts[mode] === undefined ? "suggestion" : "edited" });
   for (const btn of root.querySelectorAll("[data-goal]"))
     btn.onclick = () => generate({ goalId: Number(btn.dataset.goal) });
   if (more)

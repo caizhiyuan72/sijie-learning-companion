@@ -180,7 +180,10 @@ export function workspace(root, steps, initial, active) {
       const old = page,
         oldStep = p.guide?.number;
       if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
-      if (action === "challenge") sessionStorage.removeItem("exam:" + p.sessionId);
+      if (["challenge", "confirm-challenge"].includes(action)) {
+        for (const prefix of ["exam:", "forecast:", "rewrite:"])
+          sessionStorage.removeItem(prefix + p.sessionId);
+      }
       if (["teach", "challenge", "confirm-challenge"].includes(action)) {
         sessionStorage.removeItem(rulesKey);
         rules = [];
@@ -350,7 +353,7 @@ export function workspace(root, steps, initial, active) {
       const btn = ev.target.closest("button[data-action]");
       if (!btn || busy || !active()) return;
       const { action, id } = btn.dataset;
-      if (action === "challenge") return submitExam();
+      if (action === "challenge" || action === "confirm-challenge") return submitExam();
       if (action === "dismiss" || action === "report") {
         const ids =
           action === "dismiss"

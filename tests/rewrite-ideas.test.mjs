@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
 import { handleV2Api } from "../lib/v2/api-handler.mjs";
 import { getDailyPuzzleById, buildLesson, parseProblem } from "../lib/v2/daily-puzzles.mjs";
+import { modelForecast } from "../lib/v2/orchestrator.mjs";
 import { modes, normalizeRewrite } from "../lib/v2/rewrite.mjs";
 import { createRound, publicRound } from "../lib/v2/state-machine.mjs";
 
@@ -185,6 +186,12 @@ test("new suggestions and reviewed preview retain the last edited numbers AND co
     rawProblem: "用20米篱笆靠13米长的墙围矩形菜园，面积48平方米，宽至少5米，求周长。",
     classification: "unique",
     answer: "28 米",
+    forecast: {
+      question: "提高宽度下限能增加围法吗？",
+      choices: ["能", "不能"],
+      index: 1,
+      explanation: "提高下限只会保留或排除原有的围法。",
+    },
     details: "宽6米，长8米，周长为28米。",
     steps: [
       { ask: "篱笆围几边？", why: "篱笆只围三边", misconception: "四边都用篱笆", hint: "看靠墙的一侧。" },
@@ -206,8 +213,18 @@ test("new suggestions and reviewed preview retain the last edited numbers AND co
     assert.match(JSON.parse(c.messages[1].content).当前题面, /13 米.*至少为 5 米/);
   assert.equal(v.exam.verified, false);
   assert.equal(v.exam.details, undefined);
-  assert.match((await f.step("confirm-challenge")).exam.doubt, /周长/);
-  assert.equal((await f.teach(true)).outcome, "AI 参考");
+  assert.deepEqual(v.exam.forecast, {
+    question: candidate.forecast.question,
+    choices: ["能", "不能", "还不确定"],
+  });
+  assert.doesNotMatch(JSON.stringify(v.exam), /保留或排除/);
+  assert.match((await f.step("confirm-challenge", { prediction: "能" })).exam.doubt, /周长/);
+  const done = await f.teach(true);
+  assert.equal(done.outcome, "AI 参考");
+  assert.equal(done.exam.reflection.reference, true);
+  assert.match(done.exam.reflection.comparison, /参考推演是“不能”/);
+  assert.equal(done.exam.reflection.explanation, candidate.forecast.explanation);
+  assert.equal(f.calls.length, 3);
   assert.throws(() => normalizeRewrite({ ...candidate, conflict: "答案是28米" }, f.read().payload));
 });
 test("edited growth start and end survive previews including nonintegral book counts", async () => {
@@ -272,4 +289,121 @@ test("reference sessions author against the displayed variant and solo sessions 
   f.read().solo = true;
   assert.deepEqual(await f.step("rewrite-ideas"), { ideas: {} });
   assert.equal(f.calls.length, 1);
+});
+
+test("only actual mistakes in this lesson inform the invitation, suggestions and local trap", async () => {
+  const f = fixture(garden, [{ ideas: set }]);
+  const r = f.read();
+  r.memory = "private-memory";
+  r.events = [
+    { stage: 2, index: 0, point: "靠墙一边不用围", mistake: "把成立的一行当成错误", result: "wrong" },
+  ];
+  assert.equal(f.view().invitation, undefined);
+  r.events.unshift({ stage: 1, index: 2, point: "墙长的限制", result: "wrong", mistake: "只检查正数" });
+  assert.match(f.view().invitation, /墙长的限制/);
+  const request = f.view().ideas[5];
+  assert.ok(request.includes(r.payload.steps[2].ask));
+  await f.step("rewrite-ideas", { value: 13 });
+  const message = f.calls[0].messages[1].content;
+  assert.equal(JSON.parse(message).本次重点, "墙长的限制");
+  assert.doesNotMatch(message, /private-memory/);
+  await f.step("rewrite-problem", { mode: modes[5], request, value: 13 });
+  const started = await f.step("confirm-challenge");
+  assert.ok(started.exam.doubt.includes(r.payload.steps[2].no));
+  assert.equal((await f.teach(true)).exam.phase, "done");
+  assert.equal(fixture(garden).view().invitation, undefined);
+});
+
+for (const [wall, width, pick, effect, comparison] of [
+  [13, 3, "两种", /没有再排除/, /一致/],
+  [13, 5, "两种", /4 米.*2 种.*1 种/, /验算结果是“一种”/],
+  [13, 7, "还不确定", /4、6 米.*0 种/, /还不确定/],
+  [9, 5, undefined, /原有 1 种.*没有再排除/, undefined],
+])
+  test(
+    "prediction waits for teaching, never affects mastery · " + [wall, width, pick].join("/"),
+    async () => {
+      const f = fixture(garden);
+      const v = await f.step("rewrite-problem", {
+        mode: modes[1],
+        source: "edited",
+        value: wall,
+        request: "要求垂直于墙的一边至少长" + width + "米。",
+      });
+      assert.deepEqual(Object.keys(v.exam.forecast).sort(), ["choices", "question"]);
+      assert.deepEqual(v.exam.forecast.choices, ["没有", "一种", "两种", "还不确定"]);
+      const before = structuredClone(f.read());
+      await assert.rejects(f.step("confirm-challenge", { prediction: "任意标签" }), { status: 422 });
+      assert.deepEqual(f.read(), before);
+      const challenge = await f.step("confirm-challenge", {
+        prediction: pick,
+        index: 2,
+        correct: true,
+        explanation: "伪造",
+      });
+      assert.equal(challenge.exam.reflection, undefined);
+      assert.equal(challenge.exam.forecast, undefined);
+      assert.equal(f.read().exam.creation.source, "edited");
+      assert.equal(f.view().answer, undefined);
+      const done = await f.teach(true);
+      assert.equal(done.outcome, "独立完成");
+      const feedback = done.exam.reflection;
+      assert.match(feedback.explanation, effect);
+      assert.equal(feedback.reference, false);
+      if (comparison) assert.match(feedback.comparison, comparison);
+      else assert.equal(feedback.comparison, undefined);
+      assert.deepEqual(f.view().reflection, feedback);
+      assert.equal(f.calls.length, 0);
+    },
+  );
+
+for (const [id, value, pick, start] of [
+  [book, 363, "不能", 250],
+  [book, 360, "能", 250],
+  ["daily-profit-inventory", 1250, "一种"],
+  ["daily-profit-inventory", 1300, "没有"],
+  ["daily-scale", 5, "零"],
+  ["daily-scale", -1, "负数"],
+  ["daily-quad", 10, "没有"],
+  ["daily-quad", 8, "两个"],
+  ["daily-line-up", -3, "负数"],
+  ["daily-move", 6, "变大"],
+  ["daily-dice-seven", 10, "变小"],
+  ["daily-dice-two", 12, "不变"],
+])
+  test("program prediction follows the submitted numbers · " + id + " " + value, async () => {
+    const f = fixture(id);
+    assert.ok(f.view().forecast.choices.includes(pick));
+    await f.step("challenge", { value, start, prediction: pick });
+    const [first, second] = f.read().exam.rules.filter((o) => o.correct);
+    await f.step("teach", { selectedRuleIds: [first.id] });
+    assert.equal(f.view().reflection, undefined);
+    const done = await f.step("teach", { selectedRuleIds: [second.id] });
+    assert.match(done.exam.reflection.comparison, /验算结果.*一致/);
+    assert.equal(done.exam.reflection.reference, false);
+    assert.equal(f.calls.length, 0);
+  });
+
+test("AI forecast rejects answer hints, duplicate labels, forged keys and unsafe text", () => {
+  const item = { rawProblem: "求围成的菜园周长。", answer: "28 米" };
+  const ok = {
+    question: "提高宽度下限能增加围法吗？",
+    choices: ["能", "不能"],
+    index: 1,
+    explanation: "提高下限只会保留或排除原有的围法。",
+  };
+  assert.deepEqual(modelForecast({ ...item, forecast: ok }), ok);
+  for (const bad of [
+    { choices: ["能", "能！"] },
+    { choices: ["能", "还不确定"] },
+    { index: "0" },
+    { index: 3 },
+    { question: "周长是２８米吗？" },
+    { question: "答 案是不能吗？" },
+    { choices: ["能✓", "不能"] },
+    { explanation: "<script>" },
+    { choices: [null, "不能"] },
+    { question: item.rawProblem },
+  ])
+    assert.equal(modelForecast({ ...item, forecast: { ...ok, ...bad } }), undefined);
 });

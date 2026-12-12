@@ -2261,3 +2261,54 @@ mark {
     gap: 8px;
   }
 }
+
+.forecast {
+  margin: 16px 0 4px;
+}
+.forecast p,
+.forecast-review p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.forecast p span,
+.forecast-review small {
+  color: var(--jade);
+  font-weight: 600;
+  font-size: 13px;
+  margin-right: 8px;
+}
+.forecast > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.forecast button {
+  min-height: 40px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--pine);
+  overflow-wrap: anywhere;
+}
+.forecast button[aria-pressed="true"] {
+  background: var(--mint);
+  border-color: var(--jade);
+  box-shadow: inset 0 0 0 1px var(--jade);
+}
+.forecast-review strong {
+  display: block;
+  color: var(--pine);
+  margin: 4px 0;
+}
+.forecast-review {
+  margin-bottom: 16px;
+}
+@media (max-width: 400px) {
+  .forecast button {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+}
