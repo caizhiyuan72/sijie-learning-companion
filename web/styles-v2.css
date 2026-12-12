@@ -1384,3 +1384,178 @@ mark {
     gap: 4px;
   }
 }
+
+#identity {
+  justify-content: flex-start;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.identify {
+  display: flex;
+  margin: 4px auto -18px 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#name-dialog {
+  width: min(92%, 400px);
+  border: 0;
+  border-radius: 20px;
+  color: var(--pine);
+  padding: 26px;
+}
+#name-dialog::backdrop {
+  background: #07291e70;
+}
+#name-dialog p,
+.activity small,
+.condition-check small,
+.comparison small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin: 5px 0;
+}
+#name-dialog input,
+.rewrite textarea {
+  border-radius: 10px;
+  border: 1px solid #bfcfc6;
+  padding: 12px 15px;
+  background: white;
+  width: 100%;
+  resize: vertical;
+  margin: 12px 0;
+}
+#name-dialog details,
+.edit-again {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+}
+#name-dialog details button,
+.edit-again summary,
+.idea-example,
+.lab-nav button,
+.condition-check button {
+  color: var(--jade);
+}
+.activity {
+  font-size: 15px;
+}
+.activity p {
+  margin: 6px 0 14px;
+  line-height: 1.7;
+}
+.lab-nav,
+.lab-tools,
+.directions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lab-tools {
+  margin-top: 10px;
+}
+.lab-nav {
+  justify-content: space-between;
+}
+.lab-nav button:only-child {
+  margin-left: auto;
+}
+.lab-tools label {
+  width: 100%;
+}
+.lab-tools button,
+.directions button {
+  color: var(--pine);
+  padding: 4px 13px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.lab-tools button {
+  flex: 1 1 auto;
+}
+.lab-tools button[aria-pressed="true"],
+.directions button[aria-pressed="true"] {
+  background: var(--mint);
+  border-color: var(--jade);
+}
+.directions {
+  margin: 18px 0;
+}
+.condition-check,
+.comparison {
+  padding: 16px 20px;
+  background: #fffdf4;
+  border-left: 3px solid var(--sun);
+  margin: 12px 0 18px;
+}
+.condition-check label {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.condition-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--jade);
+  flex-shrink: 0;
+}
+.comparison p + p,
+.comparison p + small {
+  margin-top: 18px;
+}
+.comparison p:last-child {
+  color: var(--pine);
+  font-weight: 600;
+}
+.rewrite .create-idea {
+  float: right;
+  color: white;
+  background: var(--pine);
+  padding: 0 16px;
+  border-radius: 23px;
+}
+.rewrite {
+  display: flow-root;
+}
+@media (max-width: 800px) {
+  .number-idea .next,
+  .workbench:has(.exam-paper) article:has(.comparison) > .next {
+    position: static;
+    bottom: 0;
+    margin: 12px 0;
+    padding: 8px 0;
+  }
+  .directions button {
+    font-size: 13px;
+    padding: 5px 10px;
+  }
+  .identify {
+    margin-bottom: 0;
+  }
+}
+
+.idea-info {
+  display: block;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+.observe {
+  border-left: 3px solid var(--sun);
+  padding: 0 12px;
+  color: var(--pine);
+}
+@media (max-width: 800px) {
+  .number-idea .next {
+    box-shadow: none;
+  }
+  .condition-check,
+  .rewrite {
+    scroll-margin-top: 120px;
+  }
+}

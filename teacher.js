@@ -556,8 +556,10 @@ function setStatus(message, kind = "") {
   topStatus.querySelector("span:last-child").textContent = message;
 }
 
+let dashboard;
 async function loadSessions() {
   if (state.loading) return;
+  dashboard?.dispose();
   state.loading = true;
   const button = $("#teacherAuthForm button[type=submit]");
   const refresh = $("#refreshSessions");
@@ -581,7 +583,12 @@ async function loadSessions() {
     state.summaries = summariesFromPayload(payload);
     state.loaded = true;
     renderSummaries();
-    setStatus(`已读取${state.summaries.length}条学习记录。`, "success");
+    setStatus("点击卡点查看原题、学生的选择和修正过程。", "success");
+    const panel = $("#diagnosis");
+    if(panel?.querySelector) {
+      const {diagnostics} = await import("./web/features/diagnosis.js");
+      dashboard = diagnostics(panel,state.token);
+    }
     $("#refreshSessions").hidden = false;
     $("#clearTeacherSession").hidden = false;
   } catch (error) {
@@ -597,6 +604,7 @@ async function loadSessions() {
 }
 
 function clearTeacherSession() {
+  dashboard?.dispose();
   state.token = "";
   state.summaries = [];
   state.knowledge = [];

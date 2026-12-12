@@ -160,6 +160,7 @@
       .teacher-detail-body { padding-inline: 9px; }
     }
   </style>
+<link rel="stylesheet" href="/web/diagnosis.css">
 </head>
 <body class="teacher-page">
   <header class="topbar teacher-topbar">
@@ -185,18 +186,22 @@
       </form>
     </section>
 
+    <div id="teacherMessage" class="teacher-status" role="status" aria-live="polite">本机可留空口令。点击查看学习记录。</div>
+    <section id="diagnosis" hidden aria-label="课堂诊断"></section>
+    <div class="teacher-actions">
+      <button class="secondary small-button" id="refreshSessions" type="button" hidden>刷新</button>
+      <button class="ghost small-button" id="clearTeacherSession" type="button" hidden>清除口令</button>
+    </div>
+    <details class="classic-records"><summary>经典五步模式 · 学习记录</summary>
     <section aria-labelledby="sessionListTitle">
       <div class="teacher-toolbar">
         <div>
           <h2 id="sessionListTitle" tabindex="-1">学习记录</h2>
           <p id="sessionCount"></p>
         </div>
-        <div class="teacher-actions">
-          <button class="secondary small-button" id="refreshSessions" type="button" hidden>刷新</button>
-          <button class="ghost small-button" id="clearTeacherSession" type="button" hidden>清除口令</button>
-        </div>
+
       </div>
-      <div id="teacherMessage" class="teacher-status" role="status" aria-live="polite">尚未读取学习记录。</div>
+
       <div id="teacherControls" class="teacher-controls" hidden>
         <div class="teacher-quick-filters" aria-label="按关注状态筛选">
           <button class="secondary small-button" id="teacherAllFilter" type="button" aria-pressed="true">全部</button>
@@ -232,6 +237,7 @@
       </nav>
     </section>
 
+    </details>
     <dialog class="teacher-detail" id="teacherDetail" aria-labelledby="teacherDetailTitle">
       <header class="teacher-detail-header">
         <div><h2 id="teacherDetailTitle">学习记录详情</h2><span id="teacherDetailPosition" aria-live="polite"></span></div>

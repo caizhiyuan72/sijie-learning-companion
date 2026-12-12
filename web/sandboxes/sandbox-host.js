@@ -1,3 +1,4 @@
+import {explore} from "./explore.js";
 const n = (x) => Number(x.toFixed(3));
 const line = (x, y, X, Y, extra = "") => `<path d="M${x} ${y}L${X} ${Y}" ${extra}/>`;
 const dot = (x, y, open = false) =>
@@ -255,6 +256,7 @@ function draw(kind, p, [x, y], s) {
 }
 
 export function experiment(host, { kind, params: p }, key, solved = false) {
+  if(kind==="explore")return explore(host,p);
   const controls = graphs[kind]?.(p);
   if (!controls) return;
   if (solved && kind === "growth") {

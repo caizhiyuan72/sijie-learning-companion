@@ -47,6 +47,7 @@ await writeFile(appPath, app);
 const teacherHtmlPath = join(publicDir, "teacher.html");
 let teacherHtml = await readFile(teacherHtmlPath, "utf8");
 teacherHtml = teacherHtml
+  .replace("本机可留空口令。点击查看学习记录。","请输入教师口令查看学习记录。")
   .replace("本机可直接查看；远程访问需教师口令", "云端访问需要教师口令")
   .replace("placeholder=\"本机可留空\"", "placeholder=\"请输入教师口令\"")
   .replace("点击查看后读取；本机可留空口令。", "点击查看后读取；云端必须输入教师口令。");

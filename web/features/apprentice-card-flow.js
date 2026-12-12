@@ -62,6 +62,11 @@ function formulas(root) {
     }
   }
 }
+function conditionCheck(p, page) {
+  const c = p.conditionCheck;
+  if (!c || c.stage !== page) return "";
+  return `<aside class="condition-check"><strong>你刚才用到了哪些条件？</strong><small>可多选，帮小阶了解你的想法</small>${c.facts.map((s, i) => `<label><input type="checkbox" value="${i}">${e(s)}</label>`).join("")}<div class="row"><button data-action="report">告诉小阶</button><button data-action="dismiss">跳过</button></div></aside>`;
+}
 function guide(p) {
   const s = p.guide;
   return `${p.notes.map((n) => `<details class="done"><summary>${icon("check")} ${e(n.result)}</summary>${e(n.ask)}<p>${e(n.why)}</p></details>`).join("")}
@@ -130,7 +135,9 @@ export function workspace(root, steps, initial, active) {
     busy = true;
     root.setAttribute("aria-busy", "true");
     try {
-      if (extra.question) q("form button").textContent = "思考中…";
+      if (action === "switch-exploration" && q("[data-action=switch-exploration]"))
+        q("[data-action=switch-exploration]").textContent = "换个角度想想…";
+      if (extra.question) q(".help form button").textContent = "思考中…";
       if (action === "practice" || action === "again") {
         const n = await post(
           "start",
@@ -143,22 +150,31 @@ export function workspace(root, steps, initial, active) {
       if (!active()) return;
       const old = page;
       if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
+      if (action === "discard-rewrite") sessionStorage.removeItem("rewrite:" + p.sessionId);
       if (action === "challenge") sessionStorage.removeItem("exam:" + p.sessionId);
-      if (action === "teach" || action === "challenge") {
+      if (["teach", "challenge", "confirm-challenge"].includes(action)) {
         sessionStorage.removeItem(rulesKey);
         rules = [];
       }
       p = res;
-      if (action !== "bet")
+      if (!["bet", "switch-exploration", "previous-exploration", "condition-check"].includes(action))
         page = p.skipped && ["guide", "hint"].includes(action) ? (p.guide ? 1 : 2) : p.stage;
       if ((!(p.skipped ? p.guide?.feedback : p.feedback) && action === "guide") || extra.question)
         sessionStorage.removeItem(queryKey);
-      render(old !== page || action === "teach" || action === "challenge");
+      render(old !== page || ["teach", "challenge", "confirm-challenge", "rewrite-problem"].includes(action));
+      if (action.endsWith("exploration") || (res.conditionCheck && action !== "condition-check")) {
+        if (q(".lab")) {
+          q(".lab").open = true;
+          if (matchMedia("(max-width:800px)").matches) q(".lab").scrollIntoView({ block: "start" });
+        }
+      }
     } catch (err) {
       showToast(err.message, true);
     } finally {
       busy = false;
       root.removeAttribute("aria-busy");
+      if (active() && q("[data-action=switch-exploration]"))
+        q("[data-action=switch-exploration]").textContent = "换个角度 ↻";
       if (active() && q(".help form button")) q(".help form button").textContent = "发送";
     }
   }
@@ -199,7 +215,7 @@ export function workspace(root, steps, initial, active) {
       ? `<div class="paper exam-paper">
        <div class="exam-caption">${icon("book")} 你的考题</div>
        <p class="newproblem"></p>
-       <small>${p.verified ? "可独立验算" : "AI 参考讲解 · 未独立验算"}</small>
+       <small>${(exam.verified ?? p.verified) ? "可独立验算" : "AI 参考讲解 · 未独立验算"}</small>
        <details class="problem"><summary>对照原题</summary><p>${e(p.rawProblem)}</p></details>
        ${exam.experiment ? `<details class="lab" ${collapsed ? "" : "open"}><summary>${icon("spark")} 新题图示</summary><div id="graph"></div></details>` : ""}
      </div>`
@@ -212,11 +228,12 @@ export function workspace(root, steps, initial, active) {
     root.innerHTML = `<div class="workbench">${paper}
      <article><div class="companion">${buddy(mode)}<div><small>小阶</small><h3>${["先猜一猜", "一起想一想", "小阶的草稿纸", "考考小阶"][page]}</h3></div></div>
        ${p.feedback && !exam && page === p.stage ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
-       ${page === 0 ? intro : page === 1 ? (p.guide ? guide(p) : p.notes.map((n) => `<div class="math">${e(n.result)}</div>${e(n.why)}`).join("") + next("查看草稿", "continue")) : page === 2 ? draft(p) : exam ? challengePanel(p, rules, next) : variant(p, rules)}
+       ${conditionCheck(p, page)}${page === 0 ? intro : page === 1 ? (p.guide ? guide(p) : p.notes.map((n) => `<div class="math">${e(n.result)}</div>${e(n.why)}`).join("") + next("查看草稿", "continue")) : page === 2 ? draft(p) : exam ? challengePanel(p, rules, next) : variant(p, rules)}
      </article></div>`;
     formulas(root);
     const submitExam = exam && mountEditor(root, p, formulas, compare, send);
     if (!exam && q("#graph")) experiment(q("#graph"), p.experiment, p.sessionId);
+    if (q(".lab") && page === 0) q(".lab").open = true;
     if (q("#changed")) experiment(q("#changed"), p.mutation, p.sessionId + "-" + p.mutation.value);
     if (q(".help input")) {
       const field = q(".help input");
@@ -247,6 +264,15 @@ export function workspace(root, steps, initial, active) {
       if (!btn || busy || !active()) return;
       const { action, id } = btn.dataset;
       if (action === "challenge") return submitExam();
+      if (action === "dismiss" || action === "report") {
+        const ids =
+          action === "dismiss"
+            ? []
+            : [...root.querySelectorAll(".condition-check input:checked")].map((n) => +n.value);
+        if (!ids.length && action === "report") return showToast("选一个用到的条件，或直接跳过。");
+        return send("condition-check", { ids });
+      }
+      if (action.endsWith("exploration")) return send(action);
       if (action === "back-guide") {
         page = 1;
         return render(true);

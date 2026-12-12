@@ -138,6 +138,31 @@ try {
     await page.waitForSelector(".worked");
     assert.match(await page.innerText(".worked"), /30%/);
     await shot("growth-done");
+    await click("again");
+    await page.click('[data-mode="减少条件"]');
+    await page.click(".create-idea");
+    await page.waitForSelector(".comparison");
+    assert.doesNotMatch(await page.innerText(".newproblem"), /相同|条件不足/);
+    await page.reload();
+    await page.waitForSelector(".comparison");
+    await shot("rewrite");
+    await page.click(".edit-again summary");
+    const savedIdea = await page.inputValue("#idea");
+    await page.fill("#idea", "加一个二月销量");
+    assert.ok(await page.isDisabled("[data-action=confirm-challenge]"));
+    await page.reload();
+    await page.waitForSelector("#idea");
+    assert.equal(await page.inputValue("#idea"), "加一个二月销量");
+    await page.fill("#idea", savedIdea);
+    await click("confirm-challenge");
+    await click("rule", "试出一个例子");
+    await click("teach");
+    await page.waitForSelector(".reply");
+    await click("rule", "首尾记录");
+    await click("rule", "两个符合");
+    await click("teach");
+    await page.waitForSelector(".worked");
+    assert.match(await page.innerText(".worked"), /条件不足/);
     await page.close();
     console.log(width, "ok");
   }
@@ -160,9 +185,51 @@ try {
   await retry.waitForSelector("[data-action=bet]");
   assert.equal(await retry.locator("#graph").count(), 0);
   await retry.locator("[data-action=bet]").first().click();
-  await retry.locator("#graph input").fill("240");
-  assert.match(await retry.innerText("#graph output"), /刚好达到/);
+  await retry.waitForSelector("#graph svg");
+  assert.equal(await retry.locator("#graph input").count(), 0);
+  await retry.locator("#graph [data-toggle]").last().click();
+  assert.doesNotMatch(await retry.innerText("#graph"), /刚好达到|240|20%/);
+  await retry.click("[data-action=switch-exploration]");
+  await retry.waitForSelector("[data-action=previous-exploration]");
+  await retry.click("[data-action=previous-exploration]");
+  await retry.waitForSelector("#graph [data-toggle]");
+  await retry.click("[data-action=continue]");
+  await retry.click("#menu summary");
+  await retry.click("#identity");
+  await retry.fill("#name-dialog input", "课堂测试");
+  await retry.click("#name-dialog .primary");
+  await retry.waitForSelector("#name-dialog", { state: "hidden" });
+  for (let i = 0; i < 2; i++) {
+    await retry.locator("[data-action=guide]").filter({ hasText: "200x" }).click();
+    await retry.waitForSelector("main:not([aria-busy=true])");
+  }
+  await retry.waitForSelector(".condition-check");
+  await retry.locator(".condition-check input").first().check();
+  await retry.click("[data-action=report]");
+  await retry.waitForSelector(".condition-check", { state: "hidden" });
   await retry.close();
+  for (const width of [320, 375, 430, 768, 1024, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 850 } });
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (err) => errors.push(err.message));
+    await page.goto((env.STUDIO_URL || "http://localhost:4196") + "/teacher");
+    await page.click("#teacherAuthForm button[type=submit]");
+    const row = page.locator("[data-item]").filter({ hasText: "区分销量与增量" }).first();
+    await row.waitFor();
+    await page.screenshot({ path: join(out, width + "-teacher.png"), fullPage: true });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "teacher " + width);
+    await row.click();
+    await page.waitForSelector(".trace");
+    assert.match(await page.innerText(".diag-detail"), /课堂测试/);
+    assert.match(await page.innerText(".diag-detail"), /学生自述用过/);
+    await page.screenshot({ path: join(out, width + "-evidence.png") });
+    await page.click("[data-close]");
+    await page.click("[data-tab='1']");
+    await page.click("[data-tab='2']");
+    await page.click("#clearTeacherSession");
+    assert.equal(await page.locator(".trace").count(), 0);
+    await page.close();
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

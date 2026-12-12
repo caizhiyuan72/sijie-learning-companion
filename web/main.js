@@ -4,9 +4,11 @@ import { home } from "./features/home-entry.js";
 import { footprints } from "./features/blind-spot-summary.js";
 import { workspace } from "./features/apprentice-card-flow.js";
 
+import { identity, promptIdentity } from "./features/identity.js";
 const root = document.querySelector("main"),
   steps = document.querySelector("#steps");
 const menu = document.querySelector("#menu");
+identity(menu);
 document.querySelector("#history").insertAdjacentHTML("afterbegin", icon("trail"));
 menu.querySelector("summary").insertAdjacentHTML("beforeend", icon("more"));
 document.addEventListener("click", (e) => {
@@ -24,7 +26,9 @@ apiFetch("/api/status")
       connectDialog(menu, statusLabel, s);
     }
   })
-  .catch(() => { statusLabel.textContent = "连接状态暂不可用"; });
+  .catch(() => {
+    statusLabel.textContent = "连接状态暂不可用";
+  });
 let generation = 0;
 async function route() {
   const here = ++generation;
@@ -47,7 +51,10 @@ async function route() {
       const { records } = await post("history");
       if (!active()) return;
       if (key === "history") footprints(root, records, begin);
-      else home(root, records, begin, active);
+      else {
+        home(root, records, begin, active);
+        promptIdentity(root);
+      }
     }
   } catch (err) {
     if (active()) {

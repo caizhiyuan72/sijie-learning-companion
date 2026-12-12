@@ -1,4 +1,5 @@
 import { advanceHelpOptions, helpOptionsForSession, resolveHelpSelection } from "../lib/help-options.mjs";
+import { teacherReport } from "../lib/v2/diagnosis.mjs";
 import { handleV2Api, isV2ApiPath } from "../lib/v2/api-handler.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "../lib/help-request.mjs";
 import { DeepSeekClient } from "../lib/deepseek.mjs";
@@ -271,6 +272,11 @@ async function handleApi(request, env, store, model, url) {
   }
   if (request.method === "POST" && url.pathname === "/api/ai/config") {
     return json(403, { error: "云端服务不接受网页提交的模型密钥，请由管理员在 Cloudflare Secret 中配置。", code: "REMOTE_CONFIG_DISABLED" });
+  }
+  const advice = request.method === "POST" && url.pathname === "/api/teacher/advice";
+  if (advice || (request.method === "GET" && url.pathname === "/api/teacher/diagnostics")) {
+    if (!env.TEACHER_TOKEN || !equalSecret(String(env.TEACHER_TOKEN), request.headers.get("x-teacher-token") || "")) return json(403, { error: "请核对教师口令。" });
+    return json(200, await teacherReport(store, model, url.searchParams, advice));
   }
   if (request.method === "GET" && url.pathname === "/api/teacher/sessions") {
     const expected = String(env.TEACHER_TOKEN || "");

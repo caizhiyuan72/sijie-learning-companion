@@ -12,8 +12,25 @@ export function challengePanel(p, selected, next) {
   const x = p.exam,
     c = x.change;
   if (x.phase === "edit") {
-    const growth = x.experiment?.kind === "growth";
-    return `<h2>轮到你出题了</h2>
+    const growth = p.experiment?.kind === "growth";
+    const key = "rewrite:" + p.sessionId;
+    let stored;
+    try {
+      stored = JSON.parse(sessionStorage.getItem(key) || "null");
+    } catch {
+      sessionStorage.removeItem(key);
+    }
+    const mode = stored?.mode || x.proposal?.mode;
+    const changed = !!x.proposal;
+    const modes = x.modes || [];
+    const tools = `<div class="directions">${!changed ? `<button data-mode="" aria-pressed="${!mode}">${c ? "改数字" : "建议题"}</button>` : ""}${modes.map((s) => `<button data-mode="${s}" aria-pressed="${mode === s}">${s}</button>`).join("")}</div>
+ <div class="rewrite" ${mode ? "" : "hidden"}><label for="idea">试着用一句话说说你的改法</label>
+ <textarea rows="3" id="idea" maxlength="180" placeholder="例如，把已知量和未知量对调">${e(stored?.request ?? x.proposal?.request)}</textarea>
+ <small class="idea-info"></small><button class="idea-example">用建议填入</button><button class="create-idea">${changed ? "重新生成" : "预览新题"} →</button></div>`;
+    if (changed)
+      return `<h2>这样出题可以吗？</h2><div class="comparison"><small>原题</small><p>${e(p.rawProblem)}</p><small>${e(x.proposal.mode)} · 改法</small><p>${e(x.proposal.request)}</p></div>
+ ${next("确认，考小阶", "confirm-challenge")}<details class="edit-again"><summary>继续修改</summary>${tools}<button data-action="discard-rewrite">回到建议题</button></details>`;
+    return `<h2>轮到你出题了</h2>${tools}<div class="number-idea" ${mode ? "hidden" : ""}>
       ${
         c
           ? `<p>试试改动琥珀色的数字，看看小阶能不能解开。</p>
@@ -25,7 +42,7 @@ export function challengePanel(p, selected, next) {
       </form>`
           : "<p>这道参考题已由 AI 复核，暂时无法独立验算。直接拿它考小阶吧。</p>"
       }
-      ${next("出题考小阶", "challenge")}`;
+      ${next("出题考小阶", "challenge")}</div>`;
   }
   if (x.phase === "teach")
     return `<div class="scratch" role="status">
@@ -48,7 +65,7 @@ export function challengePanel(p, selected, next) {
     <div class="worked">${x.lines.map((line, i) => `<div><b>${i + 1}</b><span>${e(line)}</span></div>`).join("")}
     <strong>${e(x.answer)}</strong></div>
     <details class="done" open><summary>再核对一遍</summary><p>${e(x.details)}</p></details>
-    <p class="label">${e(p.outcome)}${p.verified ? "" : " · 不计入掌握记录"}</p>
+    <p class="label">${e(p.outcome)}${p.outcome !== "AI 参考" ? "" : " · 不计入掌握记录"}</p>
     <div class="finish row"><a href="#/">换个问题</a><a href="#/history">查看学习足迹</a>${next("再出一道考小阶", "again")}</div>`;
 }
 
@@ -74,6 +91,57 @@ export function mountEditor(root, p, formulas, compare, send) {
       );
   }
   display(x);
+  const idea = q("#idea");
+  if (idea) {
+    const ideaKey = "rewrite:" + p.sessionId;
+    const selected = () => q(".directions [aria-pressed=true]")?.dataset.mode;
+    const explain = () => {
+      if (x.proposal) {
+        const dirty = selected() !== x.proposal.mode || idea.value.trim() !== x.proposal.request;
+        q('[data-action="confirm-challenge"]').disabled = dirty;
+        if (dirty) q(".edit-again").open = true;
+      }
+      const index = x.modes.indexOf(selected());
+      const local =
+        p.verified && idea.value === x.ideas[index] && (p.experiment?.kind === "growth" || index === 5);
+      q(".idea-info").textContent = local
+        ? "这条改法可以直接验算。"
+        : "由 DeepSeek 改题并复核。请只写数学条件。";
+    };
+    const save = () => {
+      explain();
+      sessionStorage.setItem(ideaKey, JSON.stringify({ mode: selected(), request: idea.value }));
+    };
+    explain();
+    const suggest = () => {
+      idea.value = x.ideas[x.modes.indexOf(selected())] || "";
+      save();
+    };
+    idea.oninput = save;
+    q(".idea-example").onclick = suggest;
+    root.querySelectorAll("[data-mode]").forEach(
+      (btn) =>
+        (btn.onclick = () => {
+          const wasIdea = x.ideas.includes(idea.value);
+          root.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b === btn));
+          q(".rewrite").hidden = !selected();
+          if (q(".number-idea")) q(".number-idea").hidden = !!selected();
+          if (selected() && (!idea.value || wasIdea)) suggest();
+          save();
+          if (!selected() && form) refresh();
+        }),
+    );
+    q(".create-idea").onclick = async (ev) => {
+      if (!idea.value.trim()) return showToast("先写下你想改的条件。");
+      const btn = ev.currentTarget,
+        old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "正在改题并复核…";
+      await send("rewrite-problem", { mode: selected(), request: idea.value });
+      btn.disabled = false;
+      btn.textContent = old;
+    };
+  }
   if (!form) return () => send("challenge");
   const status = q(".edit-status");
   let revision = 0,
@@ -104,7 +172,7 @@ export function mountEditor(root, p, formulas, compare, send) {
           action: "preview",
           ...inputs,
         });
-        if (token === revision && form.isConnected) display(v);
+        if (token === revision && form.isConnected && !q(".number-idea").hidden) display(v);
       } catch (err) {
         if (token === revision && form.isConnected)
           status.textContent = "预览暂未更新，可重新调整数字或直接出题。";
@@ -131,7 +199,7 @@ export function mountEditor(root, p, formulas, compare, send) {
       refresh();
     };
   });
-  if (saved) refresh();
+  if (saved && !q(".number-idea")?.hidden) refresh();
   q(".suggest").onclick = () => {
     const { min, max, key: prop } = x.change,
       original = p.experiment.params,

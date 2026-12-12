@@ -1,4 +1,5 @@
 import { advanceHelpOptions, resolveHelpSelection } from "./lib/help-options.mjs";
+import { teacherReport } from "./lib/v2/diagnosis.mjs";
 import { handleV2Api, isV2ApiPath } from "./lib/v2/api-handler.mjs";
 import { applyHelpProgress, readHelpProgress, refreshHelpProgress, requestPointHint, recordHelpSelection, withHelpRequest } from "./lib/help-request.mjs";
 import { timingSafeEqual } from "node:crypto";
@@ -415,6 +416,11 @@ async function handleApi(req, res, url) {
       model
     });
     if (handled) return send(res, handled.status, handled.body);
+  }
+  const advice = req.method === "POST" && url.pathname === "/api/teacher/advice";
+  if (advice || (req.method === "GET" && url.pathname === "/api/teacher/diagnostics")) {
+    if (!teacherAuthorized(req)) return send(res, 403, { error: "请核对教师口令。" });
+    return send(res, 200, await teacherReport(store, model, url.searchParams, advice));
   }
   if (req.method === "GET" && url.pathname === "/api/teacher/sessions") {
     if (!teacherAuthorized(req)) return send(res, 403, { error: "教师口令不正确，或远程访问尚未配置 TEACHER_TOKEN。", code: "TEACHER_AUTH_REQUIRED", requestId: req.requestId });
