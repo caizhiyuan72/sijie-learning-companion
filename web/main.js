@@ -8,6 +8,12 @@ import { identity, promptIdentity } from "./features/identity.js";
 const root = document.querySelector("main"),
   steps = document.querySelector("#steps");
 const menu = document.querySelector("#menu");
+// The app uses hash routes. Jumping over the header must not replace a lesson URL.
+document.querySelector(".skip").addEventListener("click", (event) => {
+  event.preventDefault();
+  root.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+});
 identity(menu);
 document.querySelector("#history").insertAdjacentHTML("afterbegin", icon("trail"));
 menu.querySelector("summary").insertAdjacentHTML("beforeend", icon("more"));
@@ -29,14 +35,18 @@ apiFetch("/api/status")
   .catch(() => {
     statusLabel.textContent = "连接状态暂不可用";
   });
-let generation = 0;
+let generation = 0,
+  disposePage;
 async function route() {
+  disposePage?.();
+  disposePage = undefined;
   const here = ++generation;
   const active = () => generation === here;
   root.innerHTML = '<div class="loading">' + buddy("work") + "正在翻开笔记…</div>";
   steps.innerHTML = "";
   window.scrollTo(0, 0);
   const [, key, id] = location.hash.split("/");
+  document.querySelector("#history").setAttribute("aria-current", key === "history" ? "page" : "false");
   const begin = async (body) => {
     const p = await post("start", body);
     if (!active()) return;
@@ -46,7 +56,7 @@ async function route() {
   try {
     if (key === "learn") {
       const p = await post("resume", { sessionId: id });
-      if (active()) workspace(root, steps, p, active);
+      if (active()) disposePage = workspace(root, steps, p, active);
     } else {
       const { records } = await post("history");
       if (!active()) return;

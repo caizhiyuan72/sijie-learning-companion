@@ -222,7 +222,11 @@ function scene(type, t, topic, faces, selected) {
     default:
       return (
         rect(26, 46, 85, 58, selected.length ? gold : blue) +
-        label(69, 80, "条件") +
+        label(
+          69,
+          80,
+          selected.length ? (type === "omit" ? "遮住" : "选中") + selected.length + " 条" : "条件",
+        ) +
         path("M111 75H212m-7 -6 7 6 -7 6", "none", dash) +
         rect(213, 46, 80, 58) +
         label(253, 80, "目标") +
@@ -235,12 +239,13 @@ export function explore(host, p) {
   const render = () => {
     const { type, task, observation } = p.activities[index],
       control = handles[type],
-      labels = toggles[type];
+      labels = toggles[type],
+      factTask = ["facts", "omit", "sequence"].includes(type);
     let t = type === "market" ? -1 : control?.length ? 0.35 : 0,
       faces = [2, 5],
       selected = [];
-    host.innerHTML = `<div class="activity"><small>${p.ai ? "AI 设计" : "探索练习"} · 示意图不按原题比例</small>
- <p>${type === "market" ? "另看三家小店，先猜哪家赚得最多，再点店名验算。" : e(task)}</p><svg class="plot" viewBox="0 0 320 156" fill="none" stroke="#103f36" stroke-width="1.8" stroke-linejoin="round" aria-label="${e(task)}" role="img"></svg>
+    host.innerHTML = `<div class="activity"><small>${p.ai ? "AI 设计" : "探索练习"}${factTask ? "" : " · 示意图不按原题比例"}</small>
+ <p>${type === "market" ? "另看三家小店，先猜哪家赚得最多，再点店名验算。" : e(task)}</p><svg class="plot" viewBox="${factTask ? "0 28 320 96" : "0 0 320 156"}" fill="none" stroke="#103f36" stroke-width="1.8" stroke-linejoin="round" aria-label="${e(task)}" role="img"></svg>
  <div class="lab-tools">${control ? `<label>${control}<input type="range" min="0" max="100" value="35"></label>` : labels ? labels.map((s, i) => `<button data-toggle="${i}">${s}</button>`).join("") : type === "roll" ? "<button data-roll>再掷一次</button>" : p.facts.map((s, i) => `<button data-fact="${i}">${e(s)}</button>`).join("")}</div>
  <output class="reflection" aria-live="polite" hidden></output>${observation ? `<p class="observe">${e(observation)}</p>` : ""}<div class="lab-nav">${p.activities.length > 1 ? `<button data-cycle>下一项 · ${index + 1}/${p.activities.length}</button>` : ""}${p.canReturn ? '<button data-action="previous-exploration">上个角度</button>' : ""}${p.canReturn !== undefined ? '<button data-action="switch-exploration">换个角度 ↻</button>' : ""}</div></div>`;
     const draw = () => {

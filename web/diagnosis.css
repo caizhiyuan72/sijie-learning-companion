@@ -1,27 +1,239 @@
-.teacher-main {
-  max-width: 1200px;
-  color: #202c29;
+.teacher-knowledge {
+  margin-top: 26px;
+  padding: 6px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: white;
 }
-.teacher-main .teacher-auth,
-.teacher-main .teacher-status:not(.is-error) {
-  border: 0;
+.teacher-knowledge > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--primary-dark);
+}
+.teacher-knowledge-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 430px);
+  gap: 16px;
+  margin-top: 14px;
+}
+.teacher-knowledge-list {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+}
+.teacher-knowledge-item {
+  padding: 13px 14px;
+  border: 1px solid #dce9e6;
+  border-radius: 11px;
+  background: #f8fbfa;
+  cursor: pointer;
+  text-align: left;
+}
+.teacher-knowledge-item.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(26, 112, 97, 0.12);
+}
+.teacher-knowledge-item strong {
+  display: block;
+  color: var(--primary-dark);
+}
+.teacher-knowledge-item small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.teacher-knowledge-form {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #dce9e6;
+  border-radius: 11px;
+  background: #fbfdfc;
+}
+.teacher-knowledge-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.teacher-knowledge-form label small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.teacher-knowledge-form textarea {
+  resize: vertical;
+}
+.teacher-knowledge-strategy {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0;
+  padding: 10px;
+  border: 1px solid #dce9e6;
+  border-radius: 9px;
+}
+.teacher-knowledge-strategy legend {
+  padding: 0 4px;
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 800;
+}
+.teacher-knowledge-strategy legend small {
+  margin-left: 5px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: Inter;
+  src: url("/assets/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+.teacher-page {
+  --primary: #13795f;
+  --primary-dark: #103f36;
+  --ink: #103f36;
+  --line: #dce1d9;
+  --background: #f8f8f3;
+  --text: #202c29;
+  --aside: clamp(16px, 5vw, 72px);
+  --topbar-height: calc(68px + env(safe-area-inset-top));
+  min-height: 100dvh;
+  overflow-x: clip;
+  overflow-wrap: anywhere;
+}
+.teacher-page [hidden] {
+  display: none !important;
+}
+.teacher-page :is(button, summary, a, input, textarea, select) {
+  scroll-margin-top: calc(var(--topbar-height) + 12px);
+}
+.teacher-topbar {
+  padding: env(safe-area-inset-top) max(var(--aside), calc(50% - 600px)) 0;
+  min-height: var(--topbar-height);
+  background: var(--background);
+  gap: 14px;
+}
+.teacher-topbar .brand {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+.teacher-topbar .brand strong {
+  font-size: 21px;
+  letter-spacing: 0.12em;
+}
+.teacher-topbar .brand span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.teacher-topbar .brand small {
+  font-size: 14px;
+  padding-left: 12px;
+  border-left: 1px solid #bbc8bf;
+}
+.teacher-topbar .status-pill {
   background: none;
-  box-shadow: none;
-  padding: 0;
+  border: none;
+  padding-inline: 2px;
+  min-width: 0;
 }
-.teacher-main .teacher-intro {
-  margin-bottom: 6px;
+.teacher-topbar .status-dot {
+  flex: none;
 }
-.teacher-main .teacher-status:not(.is-error) {
-  min-height: 32px;
-  font-size: 13px;
-  color: #526b63;
+.teacher-topbar .status-pill span:last-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
-.teacher-main .teacher-actions {
-  margin: 12px 0;
+.teacher-main {
+  width: min(1200px, calc(100% - var(--aside) * 2));
+  margin: 0 auto;
+  padding: clamp(24px, 4vh, 44px) 0 calc(56px + env(safe-area-inset-bottom));
+}
+.teacher-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(350px, 450px);
+  gap: 16px;
+  align-items: center;
+}
+.teacher-intro h1 {
+  font:
+    700 clamp(31px, 2.75vw, 40px)/1.4 "Songti SC",
+    "STSong",
+    "SimSun",
+    serif;
+}
+.teacher-auth {
+  display: grid;
+  gap: 6px;
+}
+.teacher-auth-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+}
+.teacher-token-toggle {
+  min-width: 68px;
+}
+.teacher-main .teacher-status {
+  color: #53675e;
+  font-size: 14px;
+  line-height: 1.6;
+  padding: 6px 0;
+}
+.teacher-main .teacher-status.is-error {
+  color: var(--danger);
+  margin-top: 12px;
+}
+.teacher-main:has(#teacherMessage.is-success) .teacher-auth {
+  display: none;
+}
+.teacher-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.teacher-intro .teacher-actions {
+  grid-column: -2/-1;
+  justify-self: end;
+}
+.teacher-intro .teacher-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+.teacher-toolbar {
+  margin: 14px 0;
+}
+.teacher-knowledge summary {
+  min-height: 44px;
+  align-content: center;
+}
+
+.teacher-knowledge[open] {
+  padding-bottom: 18px;
+}
+.teacher-knowledge-layout > *,
+.teacher-knowledge-strategy {
+  min-width: 0;
+}
+.teacher-knowledge-strategy {
+  grid-template-columns: minmax(0, 1fr);
+}
+.teacher-knowledge-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.teacher-knowledge-form input,
+.teacher-knowledge-form textarea {
+  min-width: 0;
+}
+.teacher-knowledge-item {
+  overflow-wrap: anywhere;
 }
 #diagnosis {
-  margin: 16px 0 28px;
+  margin: 22px 0 32px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -62,7 +274,7 @@
 }
 #diagnosis .diag-head {
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 #diagnosis select,
 #diagnosis input {
@@ -71,6 +283,10 @@
   max-width: 100%;
 }
 #diagnosis .diag-tabs {
+  position: sticky;
+  top: var(--topbar-height);
+  z-index: 2;
+  background: var(--background);
   border-bottom: 1px solid #ccdcd4;
   gap: 4px;
 }
@@ -80,7 +296,7 @@
 }
 #diagnosis .diag-row {
   display: grid;
-  grid-template-columns: 1fr 120px 1.1fr 1.15fr;
+  grid-template-columns: minmax(0, 1fr) 110px minmax(0, 1.1fr) minmax(0, 1.15fr);
   width: 100%;
   text-align: left;
   gap: 20px;
@@ -95,9 +311,11 @@
   overflow-wrap: anywhere;
 }
 #diagnosis .diag-row strong {
+  color: var(--ink);
   font-size: 16px;
 }
 #diagnosis .diag-row b {
+  font-variant-numeric: tabular-nums;
   color: #945809;
 }
 #diagnosis .diag-label,
@@ -110,7 +328,38 @@
 }
 #diagnosis .diag-label {
   padding: 12px;
+  background: #f0f2ec;
+  font-weight: 600;
 }
+#diagnosis .diag-body button {
+  scroll-margin-top: calc(var(--topbar-height) + 58px);
+}
+#diagnosis .trace h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#diagnosis .trace h3 small {
+  margin-left: 0;
+}
+#diagnosis .trace li {
+  padding-left: 6px;
+}
+#diagnosis .trace li::marker {
+  color: var(--primary);
+  font-weight: 600;
+}
+#diagnosis .diag-foot {
+  margin-top: 18px;
+  max-width: 72em;
+}
+
+#diagnosis .diag-row b.resolved {
+  color: var(--primary);
+}
+
 #diagnosis button:hover,
 #diagnosis .advice {
   background: #e3f4eb;
@@ -125,10 +374,32 @@
   height: 100dvh;
   width: min(620px, 100%);
   max-width: 100%;
-  padding: clamp(16px, 4vw, 36px);
+  --drawer-padding: clamp(16px, 4vw, 32px);
+  padding: 0 var(--drawer-padding) calc(32px + env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
   border: 0;
   background: #fdfdf9;
   color: #202c29;
+}
+body:has(#diagnosis dialog[open]) {
+  overflow: hidden;
+}
+#diagnosis dialog .diag-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+  background: #fdfdf9;
+  padding: calc(12px + env(safe-area-inset-top)) 0 12px;
+}
+#diag-title {
+  overflow: auto;
+  max-height: 25dvh;
+}
+#diagnosis .diag-head [data-close] {
+  white-space: nowrap;
 }
 #diagnosis dialog::backdrop {
   background: #103f3652;
@@ -164,12 +435,84 @@
   #diagnosis .diag-row span {
     grid-column: 1/-1;
   }
+  #diagnosis .diag-row b:before {
+    content: "待修正 ";
+    font-size: 12px;
+    font-weight: 500;
+  }
+  #diagnosis .diagnostic-counts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 10px;
+  }
   #diagnosis input {
     width: 100%;
   }
-  .teacher-main .teacher-intro {
+  .teacher-page {
+    --topbar-height: calc(56px + env(safe-area-inset-top));
+    --aside: 16px;
+  }
+  .teacher-topbar .brand {
+    gap: 8px;
+  }
+  .teacher-topbar .brand img {
+    width: 30px;
+    height: 30px;
+  }
+  .teacher-topbar .brand small {
+    display: none;
+  }
+  .teacher-topbar .status-pill {
+    font-size: 12px;
+  }
+  .teacher-main .teacher-intro,
+  .teacher-main .teacher-knowledge-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+  .teacher-main:has(#teacherMessage.is-success) .teacher-intro {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .teacher-main:has(#teacherMessage.is-success) .teacher-intro h1 {
+    font-size: clamp(23px, 6vw, 30px);
+  }
+  .teacher-intro .teacher-actions {
+    gap: 6px;
+  }
+  .teacher-main .small-button {
+    padding-inline: 10px !important;
+  }
+  #diagnosis dialog h2 {
+    font-size: 18px;
+  }
+  #diagnosis .diag-tabs button {
+    font-size: 14px;
+    padding-inline: 10px;
+  }
+  #diagnosis .diag-head select {
+    padding: 8px;
+  }
+  #diagnosis .diag-tabs {
+    flex-wrap: nowrap;
+  }
+  #diagnosis .diag-head h2 {
+    font-size: 18px;
+  }
+  #diagnosis form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .teacher-knowledge {
+    padding-inline: 12px;
+  }
+  .teacher-knowledge-form {
+    padding: 10px;
+  }
+  .teacher-topbar .brand strong {
+    font-size: 19px;
+  }
+
   .teacher-main .teacher-auth-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -195,7 +538,25 @@
   line-height: 1.8;
   margin: 8px 0;
 }
+#diagnosis form label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  min-width: 0;
+}
+#diagnosis form button {
+  background: #e0f0e6;
+  border-radius: 10px;
+}
+#diagnosis form {
+  margin-bottom: 14px;
+}
 #diagnosis .diagnostic-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 14px;
   line-height: 2;
   font-weight: 600;
   color: #103f36;

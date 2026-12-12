@@ -4,47 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="description" content="查看共性卡点、作答证据和修正过程。">
+  <link rel="icon" href="/assets/steps.svg">
   <title>思阶｜教师看板</title>
-  <link rel="stylesheet" href="/styles.css?v=studio-23">
-  <style>
-    .teacher-page { min-height: 100vh; background: var(--background); }
-    .teacher-topbar { position: static; }
-    .teacher-main { width: min(1440px, 100%); margin: 0 auto; padding: clamp(20px, 3vw, 44px) clamp(14px, 3vw, 42px) 56px; }
-    .teacher-intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 390px); align-items: center; gap: 24px; margin-bottom: 24px; }
-    .teacher-intro h1 { margin-top: 8px; font-size: clamp(30px, 4vw, 46px); }
-    .teacher-auth { display: grid; gap: 10px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: white; box-shadow: var(--shadow); }
-    .teacher-auth label { gap: 6px; }
-    .teacher-auth small { color: var(--muted); font-weight: 400; }
-    .teacher-auth-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 9px; }
-    .teacher-token-toggle { min-width: 72px; }
-    .teacher-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 20px 0 14px; }
-    .teacher-toolbar h2 { font-size: 22px; }
-    .teacher-filter select { width: 100%; min-width: 0; }
-    .teacher-status { min-height: 42px; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 11px; background: #f8fbfa; color: var(--muted); }
-    .teacher-status.is-error { border-color: #efc2bd; background: var(--danger-soft); color: var(--danger); }
-    .teacher-knowledge { margin-top: 26px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: white; }
-    .teacher-knowledge > summary { cursor: pointer; font-weight: 700; color: var(--primary-dark); }
-    .teacher-knowledge-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 430px); gap: 16px; margin-top: 14px; }
-    .teacher-knowledge-list { display: grid; gap: 9px; align-content: start; }
-    .teacher-knowledge-item { padding: 13px 14px; border: 1px solid #dce9e6; border-radius: 11px; background: #f8fbfa; cursor: pointer; text-align: left; }
-    .teacher-knowledge-item.is-selected { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(26, 112, 97, .12); }
-    .teacher-knowledge-item strong { display: block; color: var(--primary-dark); }
-    .teacher-knowledge-item small { display: block; margin-top: 4px; color: var(--muted); }
-    .teacher-knowledge-form { display: grid; gap: 8px; padding: 14px; border: 1px solid #dce9e6; border-radius: 11px; background: #fbfdfc; }
-    .teacher-knowledge-form label { display: grid; gap: 4px; color: var(--ink); font-size: 12px; font-weight: 800; }
-    .teacher-knowledge-form label small { color: var(--muted); font-weight: 400; }
-    .teacher-knowledge-form textarea { resize: vertical; }
-    .teacher-knowledge-strategy { display: grid; gap: 8px; margin: 4px 0; padding: 10px; border: 1px solid #dce9e6; border-radius: 9px; }
-    .teacher-knowledge-strategy legend { padding: 0 4px; color: var(--primary-dark); font-size: 12px; font-weight: 800; }
-    .teacher-knowledge-strategy legend small { margin-left: 5px; color: var(--muted); font-weight: 400; }
-    @media (max-width: 800px) { .teacher-knowledge-layout { grid-template-columns: 1fr; } }
-  </style>
-<link rel="stylesheet" href="/web/diagnosis.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/web/diagnosis.css">
 </head>
 <body class="teacher-page">
   <header class="topbar teacher-topbar">
     <a class="brand" href="/" aria-label="返回思阶学生端">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" role="img"><path d="M6 23h6v-5h6v-5h6V7h3v19H6z"/><path d="m8 12 5-5 4 3 7-6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <img width="36" height="36" alt="" src="/assets/steps.svg">
       <span><strong>思阶</strong><small>教师端</small></span>
     </a>
     <div class="status-pill" id="teacherApiStatus" role="status" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span>尚未读取学习记录</span></div>
@@ -63,14 +31,15 @@
           <button class="primary" type="submit">查看学习记录</button>
         </div>
       </form>
+      <div class="teacher-actions">
+        <button class="secondary small-button" id="refreshSessions" type="button" hidden>刷新</button>
+        <button class="ghost small-button" id="clearTeacherSession" type="button" hidden>清除口令</button>
+      </div>
     </section>
 
     <div id="teacherMessage" class="teacher-status" role="status" aria-live="polite">本机可留空口令。点击查看学习记录。</div>
     <section id="diagnosis" hidden aria-label="课堂诊断"></section>
-    <div class="teacher-actions">
-      <button class="secondary small-button" id="refreshSessions" type="button" hidden>刷新</button>
-      <button class="ghost small-button" id="clearTeacherSession" type="button" hidden>清除口令</button>
-    </div>
+
     <details class="teacher-knowledge" aria-labelledby="knowledgeTitle"><summary id="knowledgeTitle">知识库维护</summary>
       <div class="teacher-toolbar">
         <div class="teacher-actions">
@@ -121,6 +90,6 @@
     </details>
   </main>
 
-  <script type="module" src="/teacher.js?v=studio-23"></script>
+  <script type="module" src="/teacher.js"></script>
 </body>
 </html>

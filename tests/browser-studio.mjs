@@ -46,6 +46,22 @@ try {
     await page.goto(env.STUDIO_URL || "http://localhost:4196");
     await page.waitForSelector(".explore");
     await shot("home");
+    await page.click("#menu summary");
+    if (await page.locator("#openDeepSeek").count()) {
+      await page.click("#openDeepSeek");
+      await page.waitForSelector("#deepseek[open]");
+      await shot("settings");
+      await page.click("#deepseek .close");
+      await page.click("#menu summary");
+    }
+    await page.click("#identity");
+    await page.waitForSelector("#name-dialog[open]");
+    await shot("identity");
+    await page.keyboard.press("Escape");
+    await page.click("#history");
+    await page.waitForSelector(".history .primary");
+    await shot("empty-history");
+    await page.click(".history .primary");
     await page.click(".explore");
     await click("bet", "可能");
     await page.waitForSelector("#graph svg");
@@ -55,7 +71,28 @@ try {
     await click("continue");
     await click("guide", "20+2x");
     await shot("guide");
-    for (const text of ["多卖 2 件", "(40", "也会减少", "销量高", "总利润下"]) await click("guide", text);
+    const address = page.url();
+    await page.locator(".skip").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(page.url(), address);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "appRoot");
+    for (const [i, text] of ["多卖 2 件", "(40", "也会减少", "销量高", "总利润下"].entries()) {
+      await click("guide", text);
+      if (i === 0 || i === 2) {
+        assert.match(
+          await page.innerText(".guide-progress"),
+          new RegExp("第 " + (i === 0 ? 2 : 3) + " / 3 步"),
+        );
+        assert.ok(
+          await page.evaluate(
+            () =>
+              document.querySelector(".notes").getBoundingClientRect().top >
+              document.querySelector(".current-task h2").getBoundingClientRect().top,
+          ),
+        );
+        await shot("guide-" + (i === 0 ? 2 : 3));
+      }
+    }
     await page.waitForSelector(".sheet");
     await shot("draft");
     const wrong = page.locator(".sheet button").filter({ hasText: /20\+x|40\(20|单件利润高/ });
@@ -179,6 +216,81 @@ try {
     await click("teach");
     await page.waitForSelector(".worked");
     assert.match(await page.innerText(".worked"), /条件不足/);
+    // Stress the same geometry task with an AI-style list of selectable conditions.
+    await page.click(".brand");
+    await page.fill(
+      "textarea",
+      "学校准备用20米长的篱笆，靠一面长10米的墙围成一个矩形花园，靠墙的一边不需要安装篱笆。如果花园的面积为48平方米，求垂直于墙的边长是多少米？",
+    );
+    await page.route("**/api/session/step", async (route) => {
+      const response = await route.fetch(),
+        v = await response.json();
+      if (v.conditionCheck && v.stage === 1) {
+        const params = v.experiment.params;
+        params.ai = true;
+        params.activities.unshift({
+          type: "facts",
+          task: "点选题目里要一起考虑的条件，试着说出它们之间的关系。",
+          observation: "篱笆总长与墙长怎样共同限制花园的边长？",
+        });
+      }
+      // A very long math expression must scroll in its own line, never widen the desk.
+      if (route.request().postDataJSON().action === "condition-check" && v.guide)
+        v.guide.choices[0].label = "$" + Array(25).fill("(2x+1)").join("+") + "$";
+      await route.fulfill({ response, json: v });
+    });
+    await page.click("form .primary");
+    await click("bet", "不一定");
+    await click("continue");
+    for (let i = 0; i < 2; i++) await click("guide", "20−x");
+    await page.waitForSelector(".condition-check");
+    await shot("garden-task");
+    const layout = await page.evaluate(() => {
+      const top = (s) => document.querySelector(s).getBoundingClientRect().top;
+      return [top(".guide-top"), top(".current-task h2"), top(".choices"), top(".condition-check")];
+    });
+    assert.ok(
+      layout.every((y, i) => !i || y > layout[i - 1]),
+      "Current step comes before the check",
+    );
+    assert.ok(layout[2] < page.viewportSize().height - 100, "Choices visible on first screen");
+    assert.equal(await page.locator(".condition-check details[open]").count(), width > 800 ? 0 : 1);
+    for (const el of [".condition-check details", ".problem", ".lab", ".help details"]) {
+      if (!(await page.locator(el).evaluate((n) => n.open))) await page.locator(el + ">summary").click();
+    }
+    await page.locator(".condition-check input").first().check();
+    await page.setViewportSize({ width, height: 520 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.screenshot({ path: join(out, width + "-guide-scroll.png") });
+    const pinned = await page.evaluate(() => {
+      const nav = document.querySelector("header").getBoundingClientRect();
+      const guide = document.querySelector(".guide-top").getBoundingClientRect();
+      const btn = document.querySelector("[data-action=skip]").getBoundingClientRect();
+      return (
+        nav.top === 0 &&
+        guide.top >= nav.bottom - 1 &&
+        guide.top <= nav.bottom + 1 &&
+        btn.bottom <= guide.bottom &&
+        !!document.elementFromPoint(btn.x + 8, btn.y + 10)?.closest("[data-action=skip]")
+      );
+    });
+    assert.ok(pinned, "Visible navigation and guide at the end of a long page " + width);
+    await click("report");
+    await page.waitForSelector(".condition-check", { state: "hidden" });
+    assert.equal(await page.locator(".lab[open]").count(), 1);
+    const equation = page.locator(".current-task .choices .katex").first();
+    await shot("long-formula");
+    assert.ok(
+      await equation.evaluate(
+        (el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === "auto",
+      ),
+      "Long formulas scroll locally",
+    );
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await click("skip");
+    await page.waitForSelector(".sheet");
+    await page.click("[data-page='1']");
+    await page.waitForSelector(".guide-top");
     await page.close();
     console.log(width, "ok");
   }
@@ -229,6 +341,7 @@ try {
     page.setDefaultTimeout(5000);
     page.on("pageerror", (err) => errors.push(err.message));
     await page.goto((env.STUDIO_URL || "http://localhost:4196") + "/teacher");
+    await page.screenshot({ path: join(out, width + "-teacher-entry.png"), fullPage: true });
     await page.click("#teacherAuthForm button[type=submit]");
     const row = page.locator("[data-item]").filter({ hasText: "区分销量与增量" }).first();
     await row.waitFor();
@@ -241,10 +354,29 @@ try {
     await page.click(".blackboard summary");
     assert.match(await page.innerText(".blackboard"), /跨章题/);
     await page.screenshot({ path: join(out, width + "-evidence.png") });
+    await page.locator("#diagnosis dialog").evaluate((d) => (d.scrollTop = d.scrollHeight));
+    assert.ok(
+      await page.evaluate(() => document.querySelector("[data-close]").getBoundingClientRect().top >= 0),
+    );
     await page.click("[data-close]");
     await page.click("[data-tab='1']");
+    await page.screenshot({ path: join(out, width + "-teacher-students.png") });
     await page.click("[data-tab='2']");
+    await page.screenshot({ path: join(out, width + "-teacher-problems.png") });
+    await page.selectOption("#diagnosis select", "custom");
+    await page.waitForSelector("#diagnosis form:not([hidden])");
+    await page.click("#knowledgeTitle");
+    await page.click("#newKnowledge");
+    await page.waitForSelector("#knowledgeForm");
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.screenshot({ path: join(out, width + "-teacher-edit.png"), fullPage: true });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      width,
+      "teacher edit forms " + width,
+    );
     await page.click("#clearTeacherSession");
+    await page.waitForSelector("#teacherAuthForm");
     assert.equal(await page.locator(".trace").count(), 0);
     await page.close();
   }

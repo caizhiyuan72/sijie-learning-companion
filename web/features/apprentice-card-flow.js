@@ -4,10 +4,10 @@ import { experiment } from "../sandboxes/sandbox-host.js";
 import { challengePanel, mountEditor } from "./teach.js";
 
 const names = ["直觉", "理解", "找茬", "考考小阶"];
-const next = (label, action) =>
-  `<div class="next"><button class="primary" data-action="${action}">${label} ${icon("arrow")}</button></div>`;
+const next = (label, action, secondary = "") =>
+  `<div class="next">${secondary}<button class="primary" data-action="${action}">${label} ${icon("arrow")}</button></div>`;
 const choices = (options, action, selected = []) =>
-  `<div class="choices">${options.map(({ id, label }, i) => `<button data-action="${action}" data-id="${id}" aria-pressed="${selected.includes(id)}"><b>${action === "rule" && selected.includes(id) ? icon("check") : String.fromCharCode(65 + i)}</b>${e(label)}</button>`).join("")}</div>`;
+  `<div class="choices">${options.map(({ id, label }, i) => `<button data-action="${action}" data-id="${id}" aria-pressed="${selected.includes(id)}"><b>${action === "rule" && selected.includes(id) ? icon("check") : String.fromCharCode(65 + i)}</b><span>${e(label)}</span></button>`).join("")}</div>`;
 const compare = (a, b) =>
   b.includes("$")
     ? e(b)
@@ -22,7 +22,8 @@ function formulas(root) {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes = [];
   while (walk.nextNode())
-    if (!walk.currentNode.parentElement.closest("svg,textarea,script,.katex")) nodes.push(walk.currentNode);
+    if (!walk.currentNode.parentElement.closest("svg,textarea,script,.katex,.guide-progress"))
+      nodes.push(walk.currentNode);
   for (const n of nodes) {
     const s = n.textContent;
     const regex = /\$([^$\n]+)\$|(?:[−-]?\d+|[xkySmnΔ(])[xkymnSΔ\d ()+×²÷=≥≤<>≠±√%/−.-]*[xkymnSΔ\d²)%]/g;
@@ -62,28 +63,47 @@ function formulas(root) {
     }
   }
 }
-function conditionCheck(p, page) {
+function conditionCheck(p, page, repeat = false) {
   const c = p.conditionCheck;
   if (!c || c.stage !== page) return "";
-  return `<aside class="condition-check"><strong>你刚才用到了哪些条件？</strong><small>可多选，帮小阶了解你的想法</small>${c.facts.map((s, i) => `<label><input type="checkbox" value="${i}">${e(s)}</label>`).join("")}<div class="row"><button data-action="report">告诉小阶</button><button data-action="dismiss">跳过</button></div></aside>`;
+  return `<aside class="condition-check" aria-labelledby="condition-title">
+    <button data-action="dismiss" aria-label="跳过条件追问">跳过</button>
+    <details ${repeat ? "" : "open"}><summary id="condition-title">你刚才用到了哪些条件？</summary>
+    <div class="condition-list">${c.facts.map((s, i) => `<label><input type="checkbox" value="${i}"><span>${e(s)}</span></label>`).join("")}</div>
+    <div class="row"><small>可多选，不计对错</small><button class="secondary" data-action="report">告诉小阶</button></div></details>
+  </aside>`;
 }
-function guide(p) {
+function guideTop(p, mode) {
   const s = p.guide;
-  return `${p.notes.map((n) => `<details class="done"><summary>${icon("check")} ${e(n.result)}</summary>${e(n.ask)}<p>${e(n.why)}</p></details>`).join("")}
-    <div class="row guide-top"><span>第 ${s.number} / ${s.count} 步</span>
-    ${p.studioVersion ? '<button data-action="skip">我懂了，跳过 ' + icon("arrow") + "</button>" : ""}</div>
+  return `<div class="companion guide-top">${buddy(mode)}
+   <div class="guide-progress" aria-live="polite" aria-atomic="true">
+   <strong>第 ${s.number} / ${s.count} 步</strong>
+   <div aria-hidden="true">${Array.from({ length: s.count }, (_, i) => `<i class="${i < s.number ? "filled" : ""}"></i>`).join("")}</div>
+   </div>
+   ${p.studioVersion ? `<button data-action="skip">我懂了，跳过 ${icon("arrow")}</button>` : ""}
+ </div>`;
+}
+function guide(p, repeat) {
+  const s = p.guide;
+  const feedback = p.skipped ? s.feedback : p.feedback;
+  const hints = [s.hint, s.small !== s.hint ? s.small : null].filter(Boolean);
+  return `<div class="current-task">
     ${s.decision ? `<p class="math"><small>${e(s.original)}</small><br>${s.demo ? "小阶示范" : "你的选择"} · ${e(s.decision)}</p>` : ""}
     <h2>${e(s.ask)}</h2>
-    ${s.feedback ? `<div role="status" class="note">${e(s.feedback)}</div>` : ""}
-    ${s.hint ? `<aside class="note">${e(s.hint)}${s.small && s.small !== s.hint ? "<p>" + e(s.small) + "</p>" : ""}</aside>` : ""}
+    ${hints.length ? `<aside class="note cue" role="status">${icon("bulb")}<div>${hints.map((t) => `<p>${e(t)}</p>`).join("")}</div></aside>` : feedback ? `<div role="status" class="note">${e(feedback)}</div>` : ""}
     ${choices(s.choices, "guide")}
     <div class="help">${s.help < 3 ? `<button data-action="hint">${icon("spark")}${["给我一点提示", "拆成小问题", "示范这一步"][s.help]}</button>` : ""}
-    <details><summary>我想问小阶</summary><form><input placeholder="这一步哪里没想通？" aria-label="问小阶" required maxlength="150"><button>发送</button></form></details></div>`;
+    <details><summary>${icon("bubble")}我想问小阶</summary><form><input placeholder="这一步哪里没想通？" aria-label="问小阶" required maxlength="150"><button>发送</button></form></details></div>
+    </div>
+    ${conditionCheck(p, 1, repeat)}
+    ${p.notes.length ? `<section class="notes"><h3>已经完成的推导</h3>${p.notes.map((n) => `<details class="done"><summary>${icon("check")}<span>${e(n.result)}</span></summary>${e(n.ask)}<p>${e(n.why)}</p></details>`).join("")}</section>` : ""}`;
 }
 function draft(p) {
   return `<h2>${p.repair ? "一起看看修正后的草稿" : "哪一行需要改一改？"}</h2>
     <div class="sheet">${p.draft.map((d, i) => `<button data-action="line" data-id="${i}" class="${i === p.selected ? "circled" : ""}" ${p.repairs ? "disabled" : ""}><b>0${i + 1}</b><span><small>${e(d.ask)}</small>${p.repair && i === p.selected ? `<del>${e(d.text)}</del> <ins>${e(p.repair)}</ins>` : e(d.text)}</span></button>`).join("")}</div>
-    ${p.repair ? `<p class="note">${e(p.correction)}${p.replay?.length ? `<br>接着推 · ${p.replay.map(e).join(" → ")}` : ""}</p>` : p.repairs ? "怎么改这一行？" + choices(p.repairs, "repair") : p.reasons ? "用哪条依据可以纠正我？" + choices(p.reasons, "reason") : ""}
+    ${p.feedback && p.stage === 2 ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
+    ${p.repair ? `<p class="note">${e(p.correction)}${p.replay?.length ? `<br>接着推 · ${p.replay.map(e).join(" → ")}` : ""}</p>` : p.repairs ? "<h3>怎么改这一行？</h3>" + choices(p.repairs, "repair") : p.reasons ? "<h3>用哪条依据可以纠正我？</h3>" + choices(p.reasons, "reason") : ""}
+    ${conditionCheck(p, 2)}
     ${
       p.solution
         ? `<details class="solution"><summary>核对完整解答</summary>${p.notes.map((n) => `<p>${e(n.result)} · ${e(n.why)}</p>`).join("")}<p>${e(p.solution.details)}</p><strong>${e(p.solution.answer)}</strong></details>
@@ -129,6 +149,7 @@ export function workspace(root, steps, initial, active) {
     busy = false;
   const queryKey = "question:" + p.sessionId;
   const q = (s) => root.querySelector(s);
+  const compact = matchMedia("(max-width: 800px)");
   const chosen = () => p.bet[p.choice + 1] || "还不确定，先试试看";
   async function send(action, extra = {}) {
     if (busy) return;
@@ -156,7 +177,8 @@ export function workspace(root, steps, initial, active) {
       });
       if (!active()) return;
       sessionStorage.removeItem("tried:" + p.sessionId);
-      const old = page;
+      const old = page,
+        oldStep = p.guide?.number;
       if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
       if (action === "discard-rewrite") sessionStorage.removeItem("rewrite:" + p.sessionId);
       if (action === "challenge") sessionStorage.removeItem("exam:" + p.sessionId);
@@ -169,11 +191,15 @@ export function workspace(root, steps, initial, active) {
         page = p.skipped && ["guide", "hint"].includes(action) ? (p.guide ? 1 : 2) : p.stage;
       if ((!(p.skipped ? p.guide?.feedback : p.feedback) && action === "guide") || extra.question)
         sessionStorage.removeItem(queryKey);
-      render(old !== page || ["teach", "challenge", "confirm-challenge", "rewrite-problem"].includes(action));
-      if (action.endsWith("exploration") || (res.conditionCheck && action !== "condition-check")) {
+      render(
+        old !== page ||
+          (page === 1 && oldStep !== p.guide?.number) ||
+          ["teach", "challenge", "confirm-challenge", "rewrite-problem"].includes(action),
+      );
+      if (action.endsWith("exploration")) {
         if (q(".lab")) {
           q(".lab").open = true;
-          if (matchMedia("(max-width:800px)").matches) q(".lab").scrollIntoView({ block: "start" });
+          if (compact.matches) q(".lab").scrollIntoView({ block: "start" });
         }
       }
     } catch (err) {
@@ -187,7 +213,16 @@ export function workspace(root, steps, initial, active) {
     }
   }
   function render(scroll = false) {
-    const collapsed = page > 0 && matchMedia("(max-width:800px)").matches;
+    const samePage = q(".workbench")?.dataset.stage === String(page);
+    const openUnlessFolded = (selector, defaultOpen) => {
+      const existing = samePage && q(selector);
+      return (existing ? existing.open : defaultOpen) ? "open" : "";
+    };
+    const checkState = samePage ? q(".condition-check details")?.open : undefined;
+    const marked = samePage
+      ? [...root.querySelectorAll(".condition-check input:checked")].map((n) => n.value)
+      : [];
+    const expanded = page === 0 || !compact.matches;
     const exam = page === 3 && p.exam;
     const mode = p.finished
       ? "happy"
@@ -209,7 +244,7 @@ export function workspace(root, steps, initial, active) {
     steps.innerHTML = names
       .map(
         (n, i) =>
-          `<button aria-current="${page === i ? "step" : "false"}" data-page="${i}" ${i > p.stage ? "disabled" : ""}><b>${i + 1}</b>${n}</button>`,
+          `<button class="${i < p.stage ? "visited" : ""}" aria-current="${page === i ? "step" : "false"}" data-page="${i}" ${i > p.stage ? "disabled" : ""}><b>${i + 1}</b>${n}</button>`,
       )
       .join("");
     steps.onclick = (ev) => {
@@ -219,25 +254,59 @@ export function workspace(root, steps, initial, active) {
       page = +btn.dataset.page;
       render(true);
     };
-    const paper = exam
-      ? `<div class="paper exam-paper">
-       <div class="exam-caption">${icon("book")} 你的考题</div>
-       <p class="newproblem"></p>
-       <small>${(exam.verified ?? p.verified) ? "可独立验算" : "AI 参考讲解 · 未独立验算"}</small>
-       <details class="problem"><summary>对照原题</summary><p>${e(p.rawProblem)}</p></details>
-       ${exam.experiment ? `<details class="lab" ${collapsed ? "" : "open"}><summary>${icon("spark")} 新题图示</summary><div id="graph"></div></details>` : ""}
-     </div>`
-      : `
-     <div class="paper"><details class="problem" ${collapsed ? "" : "open"}><summary>${icon("book")} ${e(p.topic)}</summary><p>${e(p.rawProblem)}</p></details>
-       <small>${p.verified ? "已独立验算" : "AI 参考讲解 · 未独立验算，不计入掌握记录"}</small>
-       ${p.choice !== undefined && page > 0 ? `<p class="guess">我的猜想 · ${e(chosen())}</p>` : ""}
-       ${p.experiment ? `<details class="lab" ${collapsed ? "" : "open"}><summary>${icon("spark")}动手试试</summary><div id="graph"></div></details>` : ""}
-     </div>`;
-    root.innerHTML = `<div class="workbench">${paper}
-     <article><div class="companion">${buddy(mode)}<div><small>小阶</small><h3>${["先猜一猜", "一起想一想", "小阶的草稿纸", "考考小阶"][page]}</h3></div></div>
-       ${p.feedback && !exam && page === p.stage ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
-       ${conditionCheck(p, page)}${page === 0 ? intro : page === 1 ? (p.guide ? guide(p) : p.notes.map((n) => `<div class="math">${e(n.result)}</div>${e(n.why)}`).join("") + next("查看草稿", "continue")) : page === 2 ? draft(p) : exam ? challengePanel(p, rules, next) : variant(p, rules)}
-     </article></div>`;
+    const verified = exam ? (exam.verified ?? p.verified) : p.verified;
+    const stamp = verified
+      ? `<small class="verified">${icon("check")}${exam ? "可独立验算" : "已独立验算"}</small>`
+      : "";
+    const labOpen = openUnlessFolded(".lab", expanded);
+    const repeat =
+      labOpen && ["facts", "omit", "sequence"].includes(p.experiment?.params?.activities?.[0]?.type);
+    const lab = (exam ? exam.experiment : p.experiment)
+      ? `<details class="lab" ${labOpen}>
+        <summary>${icon("spark")}${exam ? "新题图示" : "动手试试"}</summary><div id="graph"></div>
+      </details>`
+      : "";
+    const problem = `<details class="problem" ${openUnlessFolded(".problem", !exam && expanded)}>
+      <summary>${icon("book")}<span>${exam ? "对照原题" : e(p.topic)}</span>${exam ? "" : stamp}</summary>
+      <p>${e(p.rawProblem)}</p>
+      ${!exam && p.choice !== undefined && page > 0 ? `<p class="guess">我的猜想 · ${e(chosen())}</p>` : ""}
+    </details>`;
+    const paper = `<section class="paper ${exam ? "exam-paper" : ""}" aria-label="${exam ? "你的考题" : "题目与探索"}">
+      ${exam ? `<div class="exam-caption">${icon("book")} 你的考题 ${stamp}</div><p class="newproblem"></p>` : ""}
+      ${verified ? "" : `<small class="unverified">AI 参考讲解 · 未独立验算${exam ? "" : "，不计入掌握记录"}</small>`}
+      ${problem}${lab}
+    </section>`;
+    const guiding = page === 1 && p.guide;
+    const examTitle =
+      exam?.phase === "edit"
+        ? exam.proposal
+          ? "这样出题可以吗？"
+          : "轮到你出题了"
+        : exam?.phase === "teach"
+          ? "小阶的尝试"
+          : exam?.phase === "done"
+            ? "我学会了！"
+            : "考考小阶";
+    const heading = guiding
+      ? guideTop(p, mode)
+      : `<div class="companion">${buddy(mode)}
+        <h3>${["先猜一猜", "回顾推导", "小阶的草稿纸", examTitle][page]}</h3></div>`;
+    let task;
+    if (page === 0) task = intro;
+    if (page === 1)
+      task = guiding
+        ? guide(p, repeat)
+        : p.notes.map((n) => `<div class="math">${e(n.result)}</div><p>${e(n.why)}</p>`).join("") +
+          next("查看草稿", "continue");
+    if (page === 2) task = draft(p);
+    if (page === 3) task = exam ? challengePanel(p, rules, next) : variant(p, rules);
+    root.innerHTML = `<div class="workbench" data-stage="${page}">${paper}
+      <article>${heading}
+       <div class="task-body">
+         ${p.feedback && !exam && page === 3 ? `<div role="status" class="note">${e(p.feedback)}</div>` : ""}
+         ${task}${page === 3 ? conditionCheck(p, page) : ""}
+       </div>
+      </article></div>`;
     formulas(root);
     const submitExam = exam && mountEditor(root, p, formulas, compare, send);
     if (!exam && q("#graph")) {
@@ -249,7 +318,10 @@ export function workspace(root, steps, initial, active) {
       });
       experiment(q("#graph"), p.experiment, p.sessionId);
     }
-    if (q(".lab") && page === 0) q(".lab").open = true;
+    if (checkState !== undefined && q(".condition-check details"))
+      q(".condition-check details").open = checkState;
+    for (const input of root.querySelectorAll(".condition-check input"))
+      input.checked = marked.includes(input.value);
     if (q("#changed")) experiment(q("#changed"), p.mutation, p.sessionId + "-" + p.mutation.value);
     if (q(".help input")) {
       const field = q(".help input");
@@ -323,8 +395,15 @@ export function workspace(root, steps, initial, active) {
       q(".mutation input").oninput();
     }
     if (scroll) window.scrollTo({ top: 0 });
-    else if (page === 0 && p.choice !== undefined && matchMedia("(max-width:800px)").matches)
+    else if (page === 0 && p.choice !== undefined && compact.matches)
       q(".lab")?.scrollIntoView({ block: "start" });
   }
+  function adaptLayout() {
+    if (!active() || page === 0) return;
+    if (q(".lab")) q(".lab").open = !compact.matches;
+    if (page !== 3 && q(".problem")) q(".problem").open = !compact.matches;
+  }
+  compact.addEventListener("change", adaptLayout);
   render();
+  return () => compact.removeEventListener("change", adaptLayout);
 }

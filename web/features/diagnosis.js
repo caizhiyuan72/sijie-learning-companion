@@ -50,10 +50,10 @@ export function diagnostics(root, token, report) {
   const headers = { "X-Teacher-Token": token };
   root.hidden = false;
   root.innerHTML = `<div class="diag-head"><h2>课堂诊断</h2><select aria-label="时间范围"><option value="1">今天</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="custom">自定义日期</option></select></div>
- <form hidden><input required aria-label="开始日期" type="date"> 至 <input required aria-label="结束日期" type="date"><button>查询</button></form>
+ <form hidden><label>从<input required aria-label="开始日期" type="date"></label><label>至<input required aria-label="结束日期" type="date"></label><button>查询</button></form>
  <div class="diag-tabs">${tabs.map((t, i) => `<button data-tab="${i}">${t}</button>`).join("")}</div>
  <div class="diag-body"></div><p class="diag-foot"></p>
- <dialog aria-labelledby="diag-title"><div class="diag-head"><h2 id="diag-title"></h2><button data-close>关闭 ×</button></div><div class="diag-detail"></div></dialog>`;
+ <dialog aria-labelledby="diag-title"><div class="diag-head"><h2 id="diag-title"></h2><button data-close aria-label="关闭详情">关闭 ×</button></div><div class="diag-detail"></div></dialog>`;
   const q = (s) => root.querySelector(s),
     body = q(".diag-body"),
     foot = q(".diag-foot"),
@@ -79,7 +79,7 @@ export function diagnostics(root, token, report) {
                 .filter((ev) => ev.mistake)
                 .sort((a, b) => b.time.localeCompare(a.time))[0]?.mistake
             : g.errors[0]?.label;
-          return `<button class="diag-row" data-item="${i}"><strong>${e(g.point)}</strong><b>${g.open}${tab ? " 条" : " / " + g.count + " 人"}</b><span>${tab ? "卡点" : g.related.length ? "关联" : g.conditions.length ? "未勾选" : "条件"} · ${e(condition || "暂无条件证据")}</span><span>${error ? "错选 · " + e(error) : "反复求助 · 暂无错选"}</span></button>`;
+          return `<button class="diag-row" data-item="${i}"><strong>${e(g.point)}</strong><b class="${g.open ? "pending" : "resolved"}">${g.open}${tab ? " 条" : " / " + g.count + " 人"}</b><span>${tab ? "卡点" : g.related.length ? "关联" : g.conditions.length ? "未勾选" : "条件"} · ${e(condition || "暂无条件证据")}</span><span>${error ? "错选 · " + e(error) : "反复求助 · 暂无错选"}</span></button>`;
         })
         .join("");
   }
@@ -118,8 +118,8 @@ export function diagnostics(root, token, report) {
       (tab
         ? ""
         : `<p class="diagnostic-counts">${Object.entries(g.totals)
-            .map(([k, v]) => e(k) + " " + v + " 人")
-            .join("　")}</p>` +
+            .map(([k, v]) => `<span>${e(k)} <b>${v}</b> 人</span>`)
+            .join("")}</p>` +
           notes("错选关联的条件 · 建议追问", g.related) +
           notes("未勾选的条件 · 学生自述", g.conditions) +
           notes("实际错选", g.errors) +

@@ -23,28 +23,26 @@ export function challengePanel(p, selected, next) {
     const mode = stored?.mode || x.proposal?.mode;
     const changed = !!x.proposal;
     const modes = x.modes || [];
-    const tools = `<div class="directions">${!changed ? `<button data-mode="" aria-pressed="${!mode}">${c ? "改数字" : "建议题"}</button>` : ""}${modes.map((s) => `<button data-mode="${s}" aria-pressed="${mode === s}">${s}</button>`).join("")}</div>
+    const tools = `<div class="directions" role="group" aria-label="改题方式">${!changed ? `<button data-mode="" aria-pressed="${!mode}">${c ? "改数字" : "建议题"}</button>` : ""}${modes.map((s) => `<button data-mode="${s}" aria-pressed="${mode === s}">${s}</button>`).join("")}</div>
  <div class="rewrite" ${mode ? "" : "hidden"}><label for="idea">试着用一句话说说你的改法</label>
  <textarea rows="3" id="idea" maxlength="180" placeholder="例如，把已知量和未知量对调">${e(stored?.request ?? x.proposal?.request)}</textarea>
  <small class="idea-info"></small><button class="idea-example">用建议填入</button><button class="create-idea">${changed ? "重新生成" : "预览新题"} →</button></div>`;
     if (changed)
-      return `<h2>这样出题可以吗？</h2><div class="comparison"><small>原题</small><p>${e(p.rawProblem)}</p><small>${e(x.proposal.mode)} · 改法</small><p>${e(x.proposal.request)}</p></div>
+      return `<div class="comparison"><small>原题</small><p>${e(p.rawProblem)}</p><small>${e(x.proposal.mode)} · 改法</small><p>${e(x.proposal.request)}</p></div>
  ${next("确认，考小阶", "confirm-challenge")}<details class="edit-again"><summary>继续修改</summary>${tools}<button data-action="discard-rewrite">回到建议题</button></details>`;
-    return `<h2>轮到你出题了</h2>
- ${x.goals?.length ? `<section class="targets"><strong>想怎样难住我？</strong><div>${x.goals.map((g) => `<button data-goal="${g.id}">${e(g.label)}</button>`).join("")}</div><small>选好目标，先预览题目，也可以自己改。</small></section>` : ""}
- ${tools}<div class="number-idea" ${mode ? "hidden" : ""}>
+    return `${tools}<div class="number-idea" ${mode ? "hidden" : ""}>
       ${
         c
-          ? `<p>试试改动琥珀色的数字，看看小阶能不能解开。</p>
+          ? `<p>拖动滑块或输入数字，题目会同步更新。</p>
       <form class="editor">
         ${growth ? field("start", "一月销量（本）", 1, Math.min(10000, c.max - 1), p.experiment.params.start) : ""}
         ${field("value", c.label, growth ? 2 : c.min, c.max, c.next)}
         <div role="status" class="edit-status"></div>
-        <button type="button" class="suggest">${icon("swap")} 换一道建议题</button>
-      </form>`
+        </form>`
           : "<p>这道参考题已由 AI 复核，暂时无法独立验算。直接拿它考小阶吧。</p>"
       }
-      ${next("出题考小阶", "challenge")}</div>`;
+      ${next("出题考小阶", "challenge", c ? `<button type="button" class="suggest">${icon("swap")} 换一道建议题</button>` : "")}</div>
+ ${x.goals?.length ? `<section class="targets"><strong>也可以选个出题目标</strong><div>${x.goals.map((g) => `<button data-goal="${g.id}">${e(g.label)}</button>`).join("")}</div></section>` : ""}`;
   }
   if (x.phase === "teach")
     return `<div class="scratch" role="status">
@@ -63,11 +61,11 @@ export function challengePanel(p, selected, next) {
       })
       .join("")}</div>
     ${next("让小阶再试试", "teach")}`;
-  return `<h2>我学会了！</h2><p>原来，${e(x.insight)}</p>
+  return `<p>原来，${e(x.insight)}</p>
  ${x.goal ? `<p class="goal-check">出题目标 · ${e(x.goal)}</p>` : ""}
     <div class="worked">${x.lines.map((line, i) => `<div><b>${i + 1}</b><span>${e(line)}</span></div>`).join("")}
     <strong>${e(x.answer)}</strong></div>
-    <details class="done" open><summary>再核对一遍</summary><p>${e(x.details)}</p></details>
+    <details class="done"><summary>再核对一遍</summary><p>${e(x.details)}</p></details>
     <details class="recap" open><summary>这一路，你教会了我什么？</summary>
  <p>最初猜想 · ${e(p.bet[p.choice + 1] || "还不确定")}</p>
  ${(p.observations || []).map((s) => `<p>动手探索 · ${e(s.task)}</p>`).join("")}
