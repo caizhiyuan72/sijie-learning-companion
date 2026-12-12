@@ -41,7 +41,7 @@ function regroup(groups, tab) {
     }
   return [...m.values()].sort((a, b) => b.open - a.open);
 }
-export function diagnostics(root, token) {
+export function diagnostics(root, token, report) {
   let tab = 0,
     groups = [],
     list = [],
@@ -98,11 +98,13 @@ export function diagnostics(root, token) {
       if (n !== serial) return;
       groups = data.groups;
       render();
-      document.querySelector("#teacherApiStatus span:last-child").textContent =
-        `${groups.length} 个卡点 · ${data.students} 位同学`;
+      report(`${groups.length} 个卡点 · ${data.students} 位同学`);
       foot.textContent = `${data.students} 位同学有错选记录，按未修正人数排序。未勾选不代表不会用。仅统计有程序验算的作答，排除 ${data.reference} 条参考题事件和 ${data.unknown} 份缺少作答证据的记录。`;
     } catch (err) {
-      if (n === serial) body.textContent = err.message;
+      if (n === serial) {
+        body.textContent = "";
+        report(err.message, true);
+      }
     }
   }
   function detail(i) {

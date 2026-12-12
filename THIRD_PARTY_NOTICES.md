@@ -8,8 +8,8 @@
 - 固定提交：`6c729b7192c084367348b87486f70846463e3902`
 - 许可证：MIT，副本见 `licenses/OATutor-MIT.txt`
 - 使用范围：参考并改写提示依赖关系、逐级解锁和提示事件记录机制。
-- 进入运行端：是，但仅为团队用原生 JavaScript 重新实现的状态机 `lib/state-machine.mjs`。
-- 主要差异：未引入 React 16、Material UI 4、Firebase、AWS、BKT、英文题库或原界面；新增“先思—判别—迁移—反思”、服务端阶段校验和匿名事件追溯。
+- 进入运行端：是，但仅为团队用原生 JavaScript 重新实现的状态机 `lib/v2/state-machine.mjs`。
+- 主要差异：未引入 React 16、Material UI 4、Firebase、AWS、BKT、英文题库或原界面；新增“直觉—理解—找茬—考考小阶”、服务端阶段校验和匿名事件追溯。
 
 ## SocraticBench
 

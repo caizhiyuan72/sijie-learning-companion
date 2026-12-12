@@ -11,7 +11,7 @@ await mkdir(publicDir, { recursive: true });
 
 // Keep the Worker asset bundle deliberately allow-listed. In particular, do
 // not copy server.mjs, lib/, data/, .env, tests/, or evaluation artifacts.
-for (const file of ["index.html", "classic.html", "app.js", "styles.css", "teacher.html", "teacher.js"]) {
+for (const file of ["index.html", "styles.css", "teacher.html", "teacher.js"]) {
   await cp(join(appDir, file), join(publicDir, file));
 }
 await cp(join(appDir, "assets"), join(publicDir, "assets"), { recursive: true });
@@ -27,22 +27,6 @@ for (const file of ["katex.min.css", "katex.min.js"]) {
 }
 await cp(join(appDir, "node_modules", "katex", "dist", "contrib", "auto-render.min.js"), join(vendorDir, "auto-render.min.js"));
 await cp(join(appDir, "node_modules", "katex", "dist", "fonts"), join(vendorDir, "fonts"), { recursive: true });
-
-// The local build intentionally lets an administrator enter a temporary model
-// key from the page. The public Worker uses the server-side Secret instead, so
-// remove that local-only control and wording from the published student bundle.
-const appPath = join(publicDir, "app.js");
-let app = await readFile(appPath, "utf8");
-app = app.replace(/function aiConfigTemplate\(\) \{[\s\S]*?\n\}\n\nfunction importTemplate/, `function aiConfigTemplate() {
-  return "";
-}
-
-function importTemplate`);
-app = app.replace(/function bindAiConfigForm\(\) \{[\s\S]*?\n\}\n\nfunction bindDraftForm/, `function bindAiConfigForm() {}
-
-function bindDraftForm`);
-app = app.replace(/pill\.querySelector\("span:last-child"\)\.textContent = configured \? "AI服务可用" : "AI服务暂不可用 · 请填写密钥";/, `pill.querySelector("span:last-child").textContent = configured ? "AI服务可用" : "AI服务暂不可用 · 请联系管理员";`);
-await writeFile(appPath, app);
 
 const teacherHtmlPath = join(publicDir, "teacher.html");
 let teacherHtml = await readFile(teacherHtmlPath, "utf8");

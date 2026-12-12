@@ -20,16 +20,6 @@
 .teacher-main .teacher-actions {
   margin: 12px 0;
 }
-.classic-records {
-  margin-top: 24px;
-  border-top: 1px solid #dce1d9;
-}
-.classic-records summary {
-  padding: 18px 0;
-  color: #103f36;
-  font-weight: 650;
-  cursor: pointer;
-}
 #diagnosis {
   margin: 16px 0 28px;
   line-height: 1.65;
