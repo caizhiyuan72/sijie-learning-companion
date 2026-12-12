@@ -31,7 +31,7 @@ const handles = {
 const toggles = {
   scale: ["只加左边", "两边都加"],
   base: ["看第一次", "看第二次"],
-  market: ["原来", "降价后"],
+  market: ["甲店", "乙店", "丙店"],
   overlap: ["看横路", "叠上竖路"],
   mirror: ["原位置", "左右翻转"],
   swap: ["原点数", "交换点数"],
@@ -41,6 +41,59 @@ const toggles = {
   chain: ["顺着看", "倒着看"],
   pair: ["看左边", "看右边"],
 };
+const shops = [
+  [9, 4],
+  [6, 8],
+  [3, 12],
+];
+function reflect(type, t, topic, faces, selected) {
+  switch (type) {
+    case "market": {
+      const [unit, sold] = shops[t];
+      return `${["甲", "乙", "丙"][t]}店赚 ${unit} × ${sold} = ${unit * sold} 元。再换一家比较，哪家卖得最多？`;
+    }
+    case "base":
+      return `这次选了「${names[topic][t]}」。试着指一指，变化的那一段从哪里开始？`;
+    case "chain":
+      return t ? "倒着走时，怎样撤销刚才的动作？" : "从第一格到第二格，什么量变了？";
+    case "triangle":
+      return "顶点移动了。看看虚线的长度，面积跟着变了吗？";
+    case "fence":
+      return 230 - 140 * t > 168
+        ? "靠墙的一段超出了墙，哪部分没有围住？"
+        : "靠墙的一段能放下了。篱笆的总长度变了吗？";
+    case "roots":
+      return t === 0.5
+        ? "刚好相切，这个位置应该怎么算？"
+        : t < 0.5
+          ? "还没有交点，再移一移会怎样？"
+          : "曲线穿过了横轴，能找到两处交点吗？";
+    case "roll":
+    case "swap":
+      return `这次是 ${faces.join(" 和 ")}，和为 ${faces[0] + faces[1]}。交换颜色后，结果变了吗？`;
+    case "scale":
+      return t ? "两侧都加了砝码，横梁现在怎样？" : "只有一边加了砝码，看横梁往哪边倾斜。";
+    case "overlap":
+    case "shift":
+      return "留意交叉的那一块，计算时它出现了几次？";
+    case "mirror":
+      return "比较两个颜色的左右次序，翻转后有什么变化？";
+    case "endpoint":
+      return t ? "实心点包含端点，题目允许取等号吗？" : "空心点排除了端点，题目允许取等号吗？";
+    case "slope":
+      return "对照横轴，直线的倾斜方向有没有变化？";
+    case "degree":
+      return "看剩下的项，最高次数是多少？";
+    case "pair":
+      return "回到题目，这两个量通过哪条条件联系起来？";
+    case "fold":
+      return "拼合前后，每一块的面积变了吗？";
+    case "fan":
+      return "各部分变化时，总角度变了吗？";
+    default:
+      return selected.length ? "对照你选的条件，还缺少哪条信息？" : "再选择一条条件试试。";
+  }
+}
 function scene(type, t, topic, faces, selected) {
   const a = names[topic] || ["条件", "关系", "目标"];
   const dx = 40 + 240 * t;
@@ -51,19 +104,24 @@ function scene(type, t, topic, faces, selected) {
           .map(
             (i) =>
               label(36, 36 + i * 46, a[i]) +
-              rect(70, 21 + i * 46, [130, 174, topic === "growth" ? 230 : 116][i], 22, i === t ? gold : mint),
+              rect(70, 21 + i * 46, [128, 160, topic === "growth" ? 200 : 120][i], 22, i === t ? gold : mint),
           )
-          .join("") + path(`M${t ? 244 : 200} 12v136`, "none", dash)
+          .join("") + path(`M${t ? 230 : 198} 12v136`, "none", dash)
       );
     case "market":
-      return (
-        rect(40, t ? 65 : 29, 58, t ? 51 : 87, gold) +
-        label(69, 139, "单件利润") +
-        Array.from({ length: t ? 10 : 5 }, (_, i) =>
-          rect(142 + (i % 5) * 29, 89 - Math.floor(i / 5) * 31, 24, 27, i > 4 ? blue : mint),
-        ).join("") +
-        label(211, 139, "一天卖出的件数")
-      );
+      return shops
+        .map(([u, n], i) => {
+          const x = 9 + i * 103;
+          return (
+            rect(x, 20, 94, 116, i === t ? gold : i === 1 ? blue : mint) +
+            path("M" + x + " 52h94") +
+            label(x + 47, 42, ["甲店", "乙店", "丙店"][i]) +
+            label(x + 47, 76, "每件赚 " + u + " 元") +
+            label(x + 47, 102, "卖 " + n + " 件") +
+            (i === t ? label(x + 47, 123, u * n + " 元") : "")
+          );
+        })
+        .join("");
     case "triangle":
       return (
         path("M18 30H302M18 130H302", "none", dash) +
@@ -178,13 +236,13 @@ export function explore(host, p) {
     const { type, task, observation } = p.activities[index],
       control = handles[type],
       labels = toggles[type];
-    let t = control?.length ? 0.35 : 0,
+    let t = type === "market" ? -1 : control?.length ? 0.35 : 0,
       faces = [2, 5],
       selected = [];
     host.innerHTML = `<div class="activity"><small>${p.ai ? "AI 设计" : "探索练习"} · 示意图不按原题比例</small>
- <p>${e(task)}</p><svg class="plot" viewBox="0 0 320 156" fill="none" stroke="#103f36" stroke-width="1.8" stroke-linejoin="round" aria-label="${e(task)}" role="img"></svg>
+ <p>${type === "market" ? "另看三家小店，先猜哪家赚得最多，再点店名验算。" : e(task)}</p><svg class="plot" viewBox="0 0 320 156" fill="none" stroke="#103f36" stroke-width="1.8" stroke-linejoin="round" aria-label="${e(task)}" role="img"></svg>
  <div class="lab-tools">${control ? `<label>${control}<input type="range" min="0" max="100" value="35"></label>` : labels ? labels.map((s, i) => `<button data-toggle="${i}">${s}</button>`).join("") : type === "roll" ? "<button data-roll>再掷一次</button>" : p.facts.map((s, i) => `<button data-fact="${i}">${e(s)}</button>`).join("")}</div>
- ${observation ? `<p class="observe">${e(observation)}</p>` : ""}<div class="lab-nav">${p.activities.length > 1 ? `<button data-cycle>下一项 · ${index + 1}/${p.activities.length}</button>` : ""}${p.canReturn ? '<button data-action="previous-exploration">上个角度</button>' : ""}${p.canReturn !== undefined ? '<button data-action="switch-exploration">换个角度 ↻</button>' : ""}</div></div>`;
+ <output class="reflection" aria-live="polite" hidden></output>${observation ? `<p class="observe">${e(observation)}</p>` : ""}<div class="lab-nav">${p.activities.length > 1 ? `<button data-cycle>下一项 · ${index + 1}/${p.activities.length}</button>` : ""}${p.canReturn ? '<button data-action="previous-exploration">上个角度</button>' : ""}${p.canReturn !== undefined ? '<button data-action="switch-exploration">换个角度 ↻</button>' : ""}</div></div>`;
     const draw = () => {
       host.querySelector("svg").innerHTML = scene(type, t, p.topic, faces, selected);
       host
@@ -197,9 +255,16 @@ export function explore(host, p) {
           order < 0 ? p.facts[i] : type === "omit" ? "已遮住 · 点击还原" : order + 1 + " · " + p.facts[i];
       });
     };
+    const tried = () => {
+      draw();
+      const output = host.querySelector("output");
+      output.hidden = false;
+      output.textContent = reflect(type, t, p.topic, faces, selected);
+      host.dispatchEvent(new CustomEvent("tried", { detail: type, bubbles: true }));
+    };
     host.oninput = (ev) => {
       t = Number(ev.target.value) / 100;
-      draw();
+      tried();
     };
     host.onclick = (ev) => {
       const d = ev.target.closest("button")?.dataset;
@@ -214,7 +279,7 @@ export function explore(host, p) {
         const i = +d.fact;
         selected = selected.includes(i) ? selected.filter((j) => j !== i) : [...selected, i];
       }
-      draw();
+      if (d.toggle !== undefined || d.roll !== undefined || d.fact !== undefined) tried();
     };
     draw();
   };

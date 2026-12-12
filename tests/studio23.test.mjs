@@ -329,3 +329,161 @@ for (const p of DAILY_MICRO_PUZZLES) {
     },
   );
 }
+
+// Studio 2.4 — use the same session fixture as the previous release.
+test("a unit coefficient never gives away the isolated result on a skipped draft", async () => {
+  const f = fixture();
+  await f.api("start", { rawProblem: "x+3=11" });
+  await f.guess();
+  const v = await f.step("skip");
+  assert.doesNotMatch(JSON.stringify(v), /x\s*=\s*8/);
+  assert.equal(v.solution, undefined);
+  const old = f.read();
+  old.payload.steps[1].ask = "得到 x = 8，如何求 x？";
+  const again = await f.api("resume");
+  assert.doesNotMatch(JSON.stringify(again), /x\s*=\s*8/);
+  assert.deepEqual(again.guide.choices, v.guide.choices);
+  await assert.rejects(f.step("next"));
+});
+for (const [text, yes, no, answer] of [
+  ["3(x+2)=18", "3x + 6", "3x + 2", "x = 4"],
+  ["-2(x-5)=6", "-2x + 10", "-2x − 5", "x = 2"],
+]) {
+  test("one missing factor is a real mistake in " + text, () => {
+    const p = parseProblem(text);
+    assert.equal(p.steps[0].yes, yes);
+    assert.equal(p.steps[0].no, no);
+    assert.equal(p.answer, answer);
+  });
+}
+test("repeated help appears separately without attributing a wrong option", async () => {
+  const f = fixture();
+  await f.start();
+  await f.guess();
+  await f.step("hint");
+  await f.step("hint");
+  const g = diagnose([f.read()], [], range).groups[0];
+  assert.equal(g.open, 0);
+  assert.equal(g.totals["反复求助"], 1);
+  assert.deepEqual(g.errors, []);
+  assert.equal(g.prompts.length, 4);
+  await f.guide(true);
+  await f.guide(true);
+  assert.equal((await f.api("history")).records[0].habits[0].status, "借助提示完成");
+});
+test("an assisted correction retains the hint level after moving to the next step", async () => {
+  const f = fixture();
+  await f.start();
+  await f.guess();
+  await f.guide(false);
+  await f.guide(true);
+  await f.guide(true);
+  assert.equal(f.read().events.at(-1).help, 1);
+  assert.equal(diagnose([f.read()], [], range).groups[0].totals["帮助后修正"], 1);
+});
+test("observations use only active activities and survive reload", async () => {
+  const f = fixture();
+  await f.start();
+  await f.guess();
+  await f.step("skip", { observed: ["market", "base", "base", "<script>"] });
+  const v = await f.api("resume");
+  assert.deepEqual(
+    v.observations.map((a) => a.type),
+    ["base"],
+  );
+  assert.equal(v.solution, undefined);
+});
+test("a pupil's earlier verified error selects a related draft without calling AI", async () => {
+  let requests = 0;
+  const f = fixture(
+    simulated(() => {
+      requests++;
+      return { activities: ["base"] };
+    }),
+  );
+  await f.start();
+  await f.guess();
+  await f.guide(false);
+  const prior = f.read();
+  await f.api("start", { puzzleId: "daily-change", solo: true });
+  assert.equal(f.read().progress.bug, 0);
+  assert.equal((await f.guess()).solo, true);
+  assert.equal(requests, 1);
+  assert.equal(prior.events[0].result, "wrong");
+});
+test("partial teaching persists, has a visible effect and never adds a mistake", async () => {
+  const f = fixture();
+  await f.editor();
+  await f.step("challenge", { value: 338 });
+  const v = await f.teach(0);
+  assert.equal(v.exam.answer, undefined);
+  assert.match(v.exam.applied[0], /200/);
+  assert.deepEqual((await f.api("resume")).exam.applied, v.exam.applied);
+  const done = await f.teach(1);
+  assert.equal(done.outcome, "独立完成");
+  assert.deepEqual(f.read().progress.missed, []);
+  assert.equal(done.exam.answer, "30%");
+  await f.start();
+  assert.equal(f.read().memory, "每变化一次，重新找一次基准量");
+  assert.equal((await f.guess()).memory, undefined);
+});
+test("unlisted authoring goals and client-provided answers are ignored", async () => {
+  const f = fixture();
+  await f.editor("daily-garden");
+  await assert.rejects(f.step("rewrite-problem", { goalId: 99 }), { status: 422 });
+  const v = await f.step("rewrite-problem", { goalId: 0, answer: "99", params: { l: 12345 } });
+  assert.doesNotMatch(v.exam.text, /12345/);
+  assert.equal(v.exam.answer, undefined);
+  await f.step("confirm-challenge");
+  assert.equal((await f.teach(0, 1)).exam.answer, "4 或 6 米");
+});
+for (const [id, answers] of [
+  ["daily-garden", [/4 或 6 米/, /^6 米/, /没有可行/]],
+  ["daily-profit-inventory", [/22 元/, /15 元/, /无法达到/]],
+  ["daily-quad", [/2 或 4|4 或 2/, /3/, /无|没有/]],
+  [undefined, [/矛盾/, /不足/, /不能直接/]],
+])
+  test("verified authoring targets for " + (id || "growth"), async () => {
+    const f = fixture();
+    const v = await f.editor(id);
+    assert.ok(v.exam.goals.length >= 2);
+    for (const g of v.exam.goals) {
+      const proposal = await f.step("rewrite-problem", { goalId: g.id });
+      assert.equal(proposal.exam.verified, true);
+      assert.equal(proposal.exam.answer, undefined);
+      assert.match(f.read().proposal.v.answer, answers[g.id]);
+    }
+  });
+
+test("new garden targets preserve a feasible original area and fence length", async () => {
+  const f = fixture();
+  await f.api("start", { rawProblem: "用 30 米篱笆靠墙围菜园，墙长 20 米，面积 100 平方米，求宽。" });
+  await f.guess();
+  await f.step("skip");
+  await f.step("line", { index: f.read().progress.bug });
+  for (const [action, key] of [
+    ["reason", "reasons"],
+    ["repair", "repair"],
+  ])
+    await f.step(action, { id: f.read().sets[key].find((o) => o.correct).id });
+  const editor = await f.step("next");
+  for (const goal of editor.exam.goals) {
+    await f.step("rewrite-problem", { goalId: goal.id });
+    const v = f.read().proposal.v;
+    assert.equal(v.params.l, 30);
+    assert.equal(v.params.s, 100);
+    assert.equal(v.answer, ["5 或 10 米", "10 米", "没有可行围法"][goal.id]);
+  }
+});
+test("quadratic challenges distinguish coincident roots and non-real roots", async () => {
+  assert.match(parseProblem("x²-6x+9=0").steps[1].no, /不同的根/);
+  for (const [value, pattern] of [
+    [8, /正的/],
+    [10, /负号/],
+  ]) {
+    const f = fixture();
+    await f.editor("daily-quad");
+    const view = await f.step("challenge", { value });
+    assert.match(view.exam.doubt, pattern);
+  }
+});

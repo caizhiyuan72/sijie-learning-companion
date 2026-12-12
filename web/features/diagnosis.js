@@ -23,7 +23,7 @@ function evidence(row) {
       `<b>${status}</b> ${e(ev.answer)}${ev.help ? " · " + ["", "提示", "拆解", "局部示范"][ev.help] : ""}`
     );
   };
-  return `<section class="trace"><h3>${e(row.name)}<small>${stages[row.stage]} · ${row.resolved ? "已修正" : "尚未修正"}</small></h3><p>${e(row.problem)}</p><strong>${e(row.events.find((v) => v.task)?.task)}</strong><ol>${row.events.map((ev) => `<li>${describe(ev)}</li>`).join("")}</ol></section>`;
+  return `<section class="trace"><h3>${e(row.name)}<small>${stages[row.stage]} · ${e(row.status)}${row.status === "反复求助" ? (row.resolved ? " · 后来答对" : " · 暂无错选") : ""}</small></h3><p>${e(row.problem)}</p><strong>${e(row.events.find((v) => v.task)?.task)}</strong><ol>${row.events.map((ev) => `<li>${describe(ev)}</li>`).join("")}</ol></section>`;
 }
 const tabs = ["共性卡点", "学生", "题目"];
 function regroup(groups, tab) {
@@ -37,7 +37,7 @@ function regroup(groups, tab) {
       const item = m.get(key);
       item.rows.push(row);
       item.tags.add(g.point);
-      if (!row.resolved) item.open++;
+      if (row.status === "待修正") item.open++;
     }
   return [...m.values()].sort((a, b) => b.open - a.open);
 }
@@ -65,7 +65,7 @@ export function diagnostics(root, token, report) {
       .forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.tab) === tab));
     list = regroup(groups, tab);
     if (!list.length) {
-      body.innerHTML = "<p>这段时间还没有可核对的错选记录。学生练习后，点刷新查看。</p>";
+      body.innerHTML = "<p>这段时间还没有错选或反复求助记录。学生练习后，点刷新查看。</p>";
       return;
     }
     body.innerHTML =
@@ -79,7 +79,7 @@ export function diagnostics(root, token, report) {
                 .filter((ev) => ev.mistake)
                 .sort((a, b) => b.time.localeCompare(a.time))[0]?.mistake
             : g.errors[0]?.label;
-          return `<button class="diag-row" data-item="${i}"><strong>${e(g.point)}</strong><b>${g.open}${tab ? " 条" : " / " + g.count + " 人"}</b><span>${tab ? "卡点" : g.related.length ? "关联" : g.conditions.length ? "未勾选" : "条件"} · ${e(condition || "暂无条件证据")}</span><span>错选 · ${e(error || "见作答过程")}</span></button>`;
+          return `<button class="diag-row" data-item="${i}"><strong>${e(g.point)}</strong><b>${g.open}${tab ? " 条" : " / " + g.count + " 人"}</b><span>${tab ? "卡点" : g.related.length ? "关联" : g.conditions.length ? "未勾选" : "条件"} · ${e(condition || "暂无条件证据")}</span><span>${error ? "错选 · " + e(error) : "反复求助 · 暂无错选"}</span></button>`;
         })
         .join("");
   }
@@ -99,7 +99,7 @@ export function diagnostics(root, token, report) {
       groups = data.groups;
       render();
       report(`${groups.length} 个卡点 · ${data.students} 位同学`);
-      foot.textContent = `${data.students} 位同学有错选记录，按未修正人数排序。未勾选不代表不会用。仅统计有程序验算的作答，排除 ${data.reference} 条参考题事件和 ${data.unknown} 份缺少作答证据的记录。`;
+      foot.textContent = `${data.students} 位同学有错选或反复求助记录，按未修正人数排序。未勾选不代表不会用。仅统计有程序验算的作答，排除 ${data.reference} 条参考题事件和 ${data.unknown} 份缺少作答证据的记录。`;
     } catch (err) {
       if (n === serial) {
         body.textContent = "";
@@ -117,9 +117,15 @@ export function diagnostics(root, token, report) {
     q(".diag-detail").innerHTML =
       (tab
         ? ""
-        : notes("错选关联的条件 · 建议追问", g.related) +
+        : `<p class="diagnostic-counts">${Object.entries(g.totals)
+            .map(([k, v]) => e(k) + " " + v + " 人")
+            .join("　")}</p>` +
+          notes("错选关联的条件 · 建议追问", g.related) +
           notes("未勾选的条件 · 学生自述", g.conditions) +
           notes("实际错选", g.errors) +
+          (g.prompts
+            ? `<details class="blackboard"><summary>课堂追问与练习</summary>${g.prompts.map((s, i) => `<p><b>${["追问", "反例", "同类题", "跨章题"][i]}</b>　${e(s)}</p>`).join("")}</details>`
+            : "") +
           `<button class="advice">请 AI 给出教学建议</button><div role="status"></div>`) +
       g.rows.map(evidence).join("");
     modal.showModal();

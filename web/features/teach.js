@@ -30,7 +30,9 @@ export function challengePanel(p, selected, next) {
     if (changed)
       return `<h2>这样出题可以吗？</h2><div class="comparison"><small>原题</small><p>${e(p.rawProblem)}</p><small>${e(x.proposal.mode)} · 改法</small><p>${e(x.proposal.request)}</p></div>
  ${next("确认，考小阶", "confirm-challenge")}<details class="edit-again"><summary>继续修改</summary>${tools}<button data-action="discard-rewrite">回到建议题</button></details>`;
-    return `<h2>轮到你出题了</h2>${tools}<div class="number-idea" ${mode ? "hidden" : ""}>
+    return `<h2>轮到你出题了</h2>
+ ${x.goals?.length ? `<section class="targets"><strong>想怎样难住我？</strong><div>${x.goals.map((g) => `<button data-goal="${g.id}">${e(g.label)}</button>`).join("")}</div><small>选好目标，先预览题目，也可以自己改。</small></section>` : ""}
+ ${tools}<div class="number-idea" ${mode ? "hidden" : ""}>
       ${
         c
           ? `<p>试试改动琥珀色的数字，看看小阶能不能解开。</p>
@@ -47,7 +49,7 @@ export function challengePanel(p, selected, next) {
   if (x.phase === "teach")
     return `<div class="scratch" role="status">
       <p>${e(x.thought)}</p>
-      <strong>${e(x.doubt)}</strong>
+      ${x.applied?.length ? x.applied.map((s) => `<p class="applied">${e(s)}</p>`).join("") : `<strong>${e(x.doubt)}</strong>`}
       ${p.feedback ? `<p class="reply">${e(p.feedback)}</p>` : ""}
     </div>
     ${x.tip ? `<aside class="note">${icon("spark")} 再想一步 · ${e(x.tip)}</aside>` : ""}
@@ -62,10 +64,17 @@ export function challengePanel(p, selected, next) {
       .join("")}</div>
     ${next("让小阶再试试", "teach")}`;
   return `<h2>我学会了！</h2><p>原来，${e(x.insight)}</p>
+ ${x.goal ? `<p class="goal-check">出题目标 · ${e(x.goal)}</p>` : ""}
     <div class="worked">${x.lines.map((line, i) => `<div><b>${i + 1}</b><span>${e(line)}</span></div>`).join("")}
     <strong>${e(x.answer)}</strong></div>
     <details class="done" open><summary>再核对一遍</summary><p>${e(x.details)}</p></details>
-    <p class="label">${e(p.outcome)}${p.outcome !== "AI 参考" ? "" : " · 不计入掌握记录"}</p>
+    <details class="recap" open><summary>这一路，你教会了我什么？</summary>
+ <p>最初猜想 · ${e(p.bet[p.choice + 1] || "还不确定")}</p>
+ ${(p.observations || []).map((s) => `<p>动手探索 · ${e(s.task)}</p>`).join("")}
+ ${p.correction ? `<p>修正草稿 · ${e(p.correction)}</p>` : ""}
+ ${p.memory ? `<p>我记得上次你教过我，${e(p.memory)}。</p>` : ""}
+ ${(x.applied || []).map((s) => `<p>${e(s)}</p>`).join("")}</details>
+ <p class="label">${e(p.outcome)}${p.outcome !== "AI 参考" ? "" : " · 不计入掌握记录"}</p>
     <div class="finish row"><a href="#/">换个问题</a><a href="#/history">查看学习足迹</a>${next("再出一道考小阶", "again")}</div>`;
 }
 
@@ -94,7 +103,15 @@ export function mountEditor(root, p, formulas, compare, send) {
   const idea = q("#idea");
   if (idea) {
     const ideaKey = "rewrite:" + p.sessionId;
+    for (const btn of root.querySelectorAll("[data-goal]"))
+      btn.onclick = async () => {
+        const old = sessionStorage.getItem(ideaKey);
+        sessionStorage.removeItem(ideaKey);
+        await send("rewrite-problem", { goalId: Number(btn.dataset.goal) });
+        if (btn.isConnected && old !== null) sessionStorage.setItem(ideaKey, old);
+      };
     const selected = () => q(".directions [aria-pressed=true]")?.dataset.mode;
+    const target = () => selected() === x.modes[5] && x.goals?.find((g) => g.label === idea.value.trim());
     const explain = () => {
       if (x.proposal) {
         const dirty = selected() !== x.proposal.mode || idea.value.trim() !== x.proposal.request;
@@ -103,7 +120,8 @@ export function mountEditor(root, p, formulas, compare, send) {
       }
       const index = x.modes.indexOf(selected());
       const local =
-        p.verified && idea.value === x.ideas[index] && (p.experiment?.kind === "growth" || index === 5);
+        target() ||
+        (p.verified && idea.value === x.ideas[index] && (p.experiment?.kind === "growth" || index === 5));
       q(".idea-info").textContent = local
         ? "这条改法可以直接验算。"
         : "由 DeepSeek 改题并复核。请只写数学条件。";
@@ -137,7 +155,8 @@ export function mountEditor(root, p, formulas, compare, send) {
         old = btn.textContent;
       btn.disabled = true;
       btn.textContent = "正在改题并复核…";
-      await send("rewrite-problem", { mode: selected(), request: idea.value });
+      const goal = target();
+      await send("rewrite-problem", goal ? { goalId: goal.id } : { mode: selected(), request: idea.value });
       btn.disabled = false;
       btn.textContent = old;
     };

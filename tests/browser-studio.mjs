@@ -49,6 +49,8 @@ try {
     await page.click(".explore");
     await click("bet", "可能");
     await page.waitForSelector("#graph svg");
+    await page.click('#graph [data-toggle="1"]');
+    assert.match(await page.innerText(".reflection"), /48 元/);
     await shot("bet");
     await click("continue");
     await click("guide", "20+2x");
@@ -82,17 +84,31 @@ try {
     await page.reload();
     await page.waitForSelector(".learned");
     await click("rule", "总利润的上限");
+    assert.match(await page.innerText(".applied"), /20/);
     await shot("variant");
     await click("teach");
     await page.waitForSelector(".worked");
     assert.match(await page.innerText(".worked"), /无法达到目标/);
+    assert.match(await page.innerText(".recap"), /三家小店/);
+    assert.match(await page.innerText("article"), /独立完成/);
     await shot("result");
     await click("again");
     await page.waitForSelector(".editor");
     assert.notEqual(await page.inputValue("#valueValue"), "1300");
+    await page.click('[data-goal="1"]');
+    await page.waitForSelector(".comparison");
+    await page.reload();
+    await page.waitForSelector(".comparison");
+    assert.match(await page.innerText(".newproblem"), /1250/);
+    await shot("goal");
+    await click("confirm-challenge");
+    await page.waitForSelector(".scratch");
     await page.click("#history");
     await page.waitForSelector(".history > .record");
     await shot("history");
+    await page.locator("[data-transfer]").first().click();
+    await page.waitForSelector("[data-action=bet]");
+    assert.match(await page.innerText("article"), /独立试/);
     await page.click(".brand");
     await page.fill(
       "textarea",
@@ -222,6 +238,8 @@ try {
     await page.waitForSelector(".trace");
     assert.match(await page.innerText(".diag-detail"), /课堂测试/);
     assert.match(await page.innerText(".diag-detail"), /学生自述用过/);
+    await page.click(".blackboard summary");
+    assert.match(await page.innerText(".blackboard"), /跨章题/);
     await page.screenshot({ path: join(out, width + "-evidence.png") });
     await page.click("[data-close]");
     await page.click("[data-tab='1']");

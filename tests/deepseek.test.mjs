@@ -230,11 +230,13 @@ test("识别后核验失败的诊断步骤是verification而非图片识别", as
   assert.equal(calls, 2);
 });
 
-test("识别与核验共享总时限，提取耗尽时限后不再发送核验请求", async () => {
+test("识别与核验共享总时限，提取耗尽时限后不再发送核验请求", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
   let calls = 0;
   const client = new DeepSeekClient("", { retryDelayMs: 0, fetch: async () => {
     calls++;
-    await new Promise(resolve => setTimeout(resolve, 8));
+    now += 8;
     return response('{"candidate":true}');
   }});
   client.setRuntimeKey("test-only-runtime-key");

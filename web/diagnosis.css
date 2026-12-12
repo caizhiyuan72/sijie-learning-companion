@@ -177,3 +177,26 @@
     grid-column: 1/-1;
   }
 }
+
+#diagnosis .blackboard {
+  padding: 10px 14px;
+  margin: 16px 0;
+  background: #f0f8f2;
+  border-radius: 10px;
+  color: #103f36;
+}
+#diagnosis .blackboard summary {
+  cursor: pointer;
+  min-height: 44px;
+  line-height: 44px;
+  font-weight: 600;
+}
+#diagnosis .blackboard p {
+  line-height: 1.8;
+  margin: 8px 0;
+}
+#diagnosis .diagnostic-counts {
+  line-height: 2;
+  font-weight: 600;
+  color: #103f36;
+}

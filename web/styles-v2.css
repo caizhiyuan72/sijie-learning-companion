@@ -1559,3 +1559,134 @@ mark {
     scroll-margin-top: 120px;
   }
 }
+
+.targets {
+  margin: 18px 0 24px;
+  padding: 16px 0;
+  border-block: 1px solid var(--line);
+}
+.targets div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 8px;
+}
+.targets button,
+.habit button {
+  min-height: 44px;
+  border: 1px solid #b2d3c2;
+  border-radius: 12px;
+  color: var(--pine);
+  font-size: 14px;
+  padding: 8px 12px;
+  background: #f4fbf6;
+}
+.targets button:hover,
+.habit button:hover {
+  background: var(--mint);
+  border-color: var(--jade);
+}
+.targets small,
+.habit small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.habit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.habit button {
+  gap: 8px;
+}
+.activity .reflection,
+.scratch .applied,
+.goal-check {
+  display: block;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--sun);
+  background: #fff8df;
+  color: #57411b;
+  font-size: 14px;
+  line-height: 1.75;
+}
+.scratch .applied {
+  background: var(--mint);
+  color: var(--pine);
+  border-color: var(--jade);
+}
+.recap {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin: 18px 0;
+}
+.recap summary {
+  color: var(--pine);
+  min-height: 44px;
+  font-weight: 600;
+}
+.recap p {
+  font-size: 14px;
+  margin: 0 0 8px;
+  padding-left: 14px;
+  border-left: 2px solid #a4cdbb;
+}
+.sheet button + button {
+  border-top: 1px dashed #dacfa9;
+}
+.sheet small {
+  color: #6a614a;
+}
+.sheet ins {
+  display: block;
+  background: #d7f0de;
+  width: fit-content;
+  padding: 2px 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet ins,
+  .applied,
+  .reflection,
+  .recap[open] p {
+    animation: write-note 240ms ease-out;
+  }
+  .explore:hover .scene {
+    animation: lift-sketch 300ms ease-out;
+  }
+  @keyframes write-note {
+    from {
+      opacity: 0.25;
+      transform: translateY(5px);
+    }
+  }
+  @keyframes lift-sketch {
+    from {
+      transform: rotate(-1deg) translateY(2px);
+    }
+  }
+}
+@media (max-width: 480px) {
+  .targets div {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .targets button {
+    justify-content: start;
+    padding: 8px 14px;
+  }
+  .targets button:after {
+    content: "→";
+    margin-left: auto;
+  }
+  .habit {
+    align-items: start;
+    flex-direction: column;
+    gap: 8px;
+  }
+}

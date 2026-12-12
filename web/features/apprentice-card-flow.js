@@ -25,11 +25,11 @@ function formulas(root) {
     if (!walk.currentNode.parentElement.closest("svg,textarea,script,.katex")) nodes.push(walk.currentNode);
   for (const n of nodes) {
     const s = n.textContent;
-    const regex = /\$([^$\n]+)\$|(?:[−-]?\d+|[xkySmΔ(])[xkymSΔ\d ()+×²÷=≥≤<>≠±√%/−.-]*[xkymSΔ\d²)%]/g;
+    const regex = /\$([^$\n]+)\$|(?:[−-]?\d+|[xkySmnΔ(])[xkymnSΔ\d ()+×²÷=≥≤<>≠±√%/−.-]*[xkymnSΔ\d²)%]/g;
     const frag = document.createDocumentFragment();
     let pos = 0;
     for (const m of s.matchAll(regex)) {
-      if (!m[1] && !/[xkymSΔ=+×≥≤<>÷≠±√/−²]/.test(m[0])) continue;
+      if (!m[1] && !/[xkymnSΔ=+×≥≤<>÷≠±√/−²]/.test(m[0])) continue;
       let expr = (m[1] || m[0])
         .replaceAll("²", "^2")
         .replaceAll("−", "-")
@@ -83,7 +83,7 @@ function guide(p) {
 function draft(p) {
   return `<h2>${p.repair ? "一起看看修正后的草稿" : "哪一行需要改一改？"}</h2>
     <div class="sheet">${p.draft.map((d, i) => `<button data-action="line" data-id="${i}" class="${i === p.selected ? "circled" : ""}" ${p.repairs ? "disabled" : ""}><b>0${i + 1}</b><span><small>${e(d.ask)}</small>${p.repair && i === p.selected ? `<del>${e(d.text)}</del> <ins>${e(p.repair)}</ins>` : e(d.text)}</span></button>`).join("")}</div>
-    ${p.repair ? '<p class="note">这一步改好了。现在把这个想法用到新题里吧。</p>' : p.repairs ? "怎么改这一行？" + choices(p.repairs, "repair") : p.reasons ? "用哪条依据可以纠正我？" + choices(p.reasons, "reason") : ""}
+    ${p.repair ? `<p class="note">${e(p.correction)}${p.replay?.length ? `<br>接着推 · ${p.replay.map(e).join(" → ")}` : ""}</p>` : p.repairs ? "怎么改这一行？" + choices(p.repairs, "repair") : p.reasons ? "用哪条依据可以纠正我？" + choices(p.reasons, "reason") : ""}
     ${
       p.solution
         ? `<details class="solution"><summary>核对完整解答</summary>${p.notes.map((n) => `<p>${e(n.result)} · ${e(n.why)}</p>`).join("")}<p>${e(p.solution.details)}</p><strong>${e(p.solution.answer)}</strong></details>
@@ -146,8 +146,16 @@ export function workspace(root, steps, initial, active) {
         if (active()) location.hash = "/learn/" + n.sessionId;
         return;
       }
-      const res = await post("step", { sessionId: p.sessionId, version: p.version, action, ...extra });
+      const observed = (sessionStorage.getItem("tried:" + p.sessionId) || "").split(",").filter(Boolean);
+      const res = await post("step", {
+        observed,
+        sessionId: p.sessionId,
+        version: p.version,
+        action,
+        ...extra,
+      });
       if (!active()) return;
+      sessionStorage.removeItem("tried:" + p.sessionId);
       const old = page;
       if (action === "mutate") sessionStorage.removeItem("change:" + p.sessionId);
       if (action === "discard-rewrite") sessionStorage.removeItem("rewrite:" + p.sessionId);
@@ -190,7 +198,7 @@ export function workspace(root, steps, initial, active) {
           : ["think", "work", "ask", "find"][page];
     const intro =
       page === 0
-        ? `<h2>${e(p.bet[0])}</h2><p>凭直觉猜一次，不用急着算。</p>
+        ? `<h2>${e(p.bet[0])}</h2><p>${p.choice !== undefined ? "带着猜想动手试试，看看哪条证据能支持它。" : p.solo ? "这次先独立试一试，需要时仍可以求助。" : "先猜一猜，不计对错。等会儿换你当老师，帮小阶改草稿。"}</p>
       ${choices(
         [...p.bet.slice(1), "还不确定，先试试看"].map((label, i) => ({ id: String(i), label })),
         "bet",
@@ -232,7 +240,15 @@ export function workspace(root, steps, initial, active) {
      </article></div>`;
     formulas(root);
     const submitExam = exam && mountEditor(root, p, formulas, compare, send);
-    if (!exam && q("#graph")) experiment(q("#graph"), p.experiment, p.sessionId);
+    if (!exam && q("#graph")) {
+      q("#graph").addEventListener("tried", (ev) => {
+        const k = "tried:" + p.sessionId;
+        const values = new Set((sessionStorage.getItem(k) || "").split(",").filter(Boolean));
+        values.add(ev.detail);
+        sessionStorage.setItem(k, [...values].join(","));
+      });
+      experiment(q("#graph"), p.experiment, p.sessionId);
+    }
     if (q(".lab") && page === 0) q(".lab").open = true;
     if (q("#changed")) experiment(q("#changed"), p.mutation, p.sessionId + "-" + p.mutation.value);
     if (q(".help input")) {
